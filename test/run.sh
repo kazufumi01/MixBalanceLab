@@ -1,8 +1,15 @@
 #!/bin/bash
 set -e
 cd "$(dirname "$0")"
-if [ -d "$HOME/Downloads/Xcode.app/Contents/Developer" ]; then
-  export DEVELOPER_DIR="$HOME/Downloads/Xcode.app/Contents/Developer"
+if [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+  export DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer"
+else
+  for _xc in /Volumes/*/Xcode*.app/Contents/Developer "$HOME/Downloads/Xcode.app/Contents/Developer"; do
+    if [ -d "$_xc" ]; then
+      export DEVELOPER_DIR="$_xc"
+      break
+    fi
+  done
 fi
 mkdir -p shots
 cmake -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
