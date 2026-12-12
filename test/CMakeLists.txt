@@ -15,7 +15,7 @@ add_subdirectory(${JUCE_PATH} ${CMAKE_BINARY_DIR}/JUCE)
 
 foreach(T DspTest ShotTest)
   juce_add_console_app(${T} PRODUCT_NAME ${T})
-  target_include_directories(${T} PRIVATE ${PLUG}/Source)
+  target_include_directories(${T} PRIVATE ${PLUG}/Source ${PLUG}/ThirdParty/jpk-lab-core/src)
   target_compile_definitions(${T} PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
