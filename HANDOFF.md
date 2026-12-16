@@ -1,0 +1,46 @@
+# HANDOFF — 作業の現在地（Mix Balance Lab）
+
+<!-- 受け取るAIはまずこのファイルと SPEC.md / DECISIONS.md を読むこと。
+     作業を終えるAIは、下の「現在地」を更新してから離れること。 -->
+
+## 現在地（手動/AI更新欄）
+- 最終更新：2026-12-16（Claude：060 を 8 トラック化）
+- バージョン（CMakeLists.txt）：0.3.0（ブランチ `msn`、未コミット・未 push）
+- ビルド・auval・実機確認：test/run.sh（ShotTest）35 項目すべて OK（フェーダー課題 27 件、停止時素通し、DAW 0 dB ビット一致、Kick メーター再現、Drum Loop が基準になる、A/B 音量差 0.1 dB）。build.sh Universal + auval PASS。DAW 実機は未確認
+- いま取り組んでいること：8 トラック化の実装完了、ユーザー確認待ち
+- 済んだこと（直近）：Roles.h（役割・グループ・既定順）、BalanceHub 8 トラック化、DemoBank.h（Hat／コード／パッド／オブリ／Drum Loop）、Missions.h（ミッション 11 件、ジャンル表拡張）、エディタ全面改修（役割メニュー、並べ替え、グループバッジ・色の濃さ）
+- 次にやること：DAW 実機確認（8 インスタンス、Kick メーター）→ コミット・push・公開はユーザー確認後
+- ハマっている点・注意：旧 Mix Balance Lab（main、Mbl1）は据え置き。ThirdParty/jpk-lab-core は直接編集しない
+
+## 作業ログ（自動スナップショット・直近3件保持）
+<!-- handoff.sh とライフサイクルフックがここを自動更新する。手で消さない。 -->
+<!-- AUTO-SNAPSHOT-START -->
+### スナップショット 2026-12-15 19:27
+- CMake VERSION: `0.1.1`
+- ブランチ: `main`
+- 未コミット変更: なし（clean）
+- 直近コミット（5件）:
+  - fde9ac8 12-12 15:35 Merge core-migration: use jpk-lab-core (0.1.1)
+  - b886ca4 12-12 14:07 Mix Balance Lab 0.1.1: use jpk-lab-core for MeterDSP, StemSynth and ScalingEditor (identical code)
+  - 798dc53 11-30 09:48 Prefer /Applications/Xcode.app and fall back to external SSD / Downloads
+  - d5e6c3b 11-27 18:44 packaging: add Mac zip / pkg scripts used for v0.1.0
+  - d57aed0 11-27 09:30 Initial release: Mix Balance Lab v0.1.0
+
+### スナップショット 2026-12-07 17:18
+- CMake VERSION: `0.1.0`
+- ブランチ: `main`
+- 未コミット変更:
+  - `?? .claude/`
+  - `?? .github/copilot-instructions.md`
+  - `?? AGENTS.md`
+  - `?? CLAUDE.md`
+  - `?? DECISIONS.md`
+  - `?? HANDOFF.md`
+  - `?? SPEC.md`
+  - `?? handoff-in.prompt.md`
+  - `?? scripts/`
+- 直近コミット:
+  - 798dc53 Prefer /Applications/Xcode.app and fall back to external SSD / Downloads
+  - d5e6c3b packaging: add Mac zip / pkg scripts used for v0.1.0
+  - d57aed0 Initial release: Mix Balance Lab v0.1.0
+<!-- AUTO-SNAPSHOT-END -->
