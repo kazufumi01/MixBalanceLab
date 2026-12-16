@@ -194,6 +194,9 @@ inline const std::vector<Mission>& missions()
 
 inline int numMissions() { return (int) missions().size(); }
 inline const Mission& missionAt (int i) { return missions()[(size_t) juce::jlimit (0, numMissions() - 1, i)]; }
+/** The last mission (9-1, no judging) is the engine of My Mix; the Lessons list stops before it. */
+inline int freeMission() { return numMissions() - 1; }
+inline int numLessons() { return numMissions() - 1; }
 
 struct Challenge
 {

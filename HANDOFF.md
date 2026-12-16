@@ -4,6 +4,7 @@
      作業を終えるAIは、下の「現在地」を更新してから離れること。 -->
 
 ## 現在地（手動/AI更新欄）
+- 2026-12-16 追記（Claude：v0.3.1）：「自分の曲」モード実装（mymix ブランチ、msn 306ca43 から、未コミット）。SPEC.md「モード」参照。ShotTest の My Mix 検証 fails=0（レッスン側も fails=0）。フルビルド・auval・実機（DAW）は未確認。
 - 最終更新：2026-12-16（Claude：060 を 8 トラック化）
 - バージョン（CMakeLists.txt）：0.3.0（ブランチ `msn`、未コミット・未 push）
 - ビルド・auval・実機確認：test/run.sh（ShotTest）35 項目すべて OK（フェーダー課題 27 件、停止時素通し、DAW 0 dB ビット一致、Kick メーター再現、Drum Loop が基準になる、A/B 音量差 0.1 dB）。build.sh Universal + auval PASS。DAW 実機は未確認

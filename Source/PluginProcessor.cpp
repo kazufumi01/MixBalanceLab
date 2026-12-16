@@ -37,6 +37,9 @@ BalanceProcessor::BalanceProcessor()
     uiState.setProperty ("ja", ja, nullptr);
     challenge = ms60::makeChallenge (0, (uint32_t) juce::Random::getSystemRandom().nextInt() | 1u);
     publishChallenge (true);
+    modeA = (int) jpk::lab::ModePrefs::startMode (wrapperType == wrapperType_Standalone);
+    if (isMyMix()) enterMyMix();
+    uiState.setProperty ("mode", modeA.load(), nullptr);
     startTimerHz (30);
 }
 
@@ -177,7 +180,7 @@ void BalanceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const int slot = ownSlot();
     const float fdb = demoSel ? 0.0f : apvts.getRawParameterValue (pid::fader)->load();
     const bool audible = demoSel ? true : hub->isChannelAudible (slot);
-    const float matchDb = (loud && ! demoSel) ? hub->currentDawLoudnessMatchDb() : 0.0f;
+    const float matchDb = (loud && ! demoSel && ! isMyMix()) ? hub->currentDawLoudnessMatchDb() : 0.0f;   // My Mix: the output is only your fader
     smoothFader[0].setTargetValue (dbToGain (fdb));
     smoothHidden[0].setTargetValue (audible ? 1.0f : 0.0f);   // Solo / Cut / Off gate
     smoothMatch.setTargetValue (dbToGain (matchDb));
@@ -404,6 +407,7 @@ void BalanceProcessor::publishChallenge (bool resetFaders)
         }
     }
     uiState.setProperty ("mission", challenge.mission, nullptr);
+    if (! isMyMix()) uiState.setProperty ("lessonMission", challenge.mission, nullptr);
     uiState.setProperty ("seed", (int) challenge.seed, nullptr);
     meterReset = true;
     lastToolChange = juce::Time::getMillisecondCounterHiRes();
@@ -462,9 +466,149 @@ void BalanceProcessor::setStateInformation (const void* data, int size)
             hub->setRoles (roles); hub->setOrder (okOrder ? order : ms60::defaultOrder());
             challenge = ms60::makeChallenge ((int) u.getProperty ("mission", 0), (uint32_t) (int) u.getProperty ("seed", 1));
             publishChallenge (false);   // keep the saved faders, roles and order
+
+            // My Mix is the start mode in a DAW (also for a reopened session); Standalone starts in Lessons
+            const auto savedMode = (jpk::lab::Mode) (int) u.getProperty ("mode", 0);
+            const auto start = jpk::lab::ModePrefs::startMode (wrapperType == wrapperType_Standalone);
+            modeA = (int) start;
+            if (start == jpk::lab::Mode::MyMix)
+            {
+                if (savedMode == jpk::lab::Mode::Lessons) restoreMyMix();
+                enterMyMix();
+            }
+            else if (savedMode == jpk::lab::Mode::MyMix)
+            {
+                saveMyMix();                                   // your mix is kept while the lessons borrow the faders
+                setParamValue (pid::source, 1.0f);
+                challenge = ms60::makeChallenge (juce::jlimit (0, ms60::numLessons() - 1, (int) uiState.getProperty ("lessonMission", 0)), (uint32_t) juce::Random::getSystemRandom().nextInt() | 1u);
+                publishChallenge (true);
+            }
+            uiState.setProperty ("mode", (int) start, nullptr);
         }
     }
     hub->clearSoloAndCut();   // Solo / Cut are never restored (no muted bounces)
+}
+
+//==============================================================================
+// My Mix / Lessons
+void BalanceProcessor::saveMyMix()
+{
+    jpk::lab::MyMixSnapshot::save (apvts, uiState, { pid::fader, pid::stemFader0, pid::stemFader1, pid::stemFader2, pid::stemFader3,
+                                                    pid::stemFader4, pid::stemFader5, pid::stemFader6, pid::stemFader7, pid::genre });
+    const auto r = hub->getRoles(), o = hub->getOrder();
+    juce::StringArray rs, os;
+    for (int i = 0; i < kTracks; ++i) { rs.add (juce::String (r[(size_t) i])); os.add (juce::String (o[(size_t) i])); }
+    uiState.setProperty ("myRoles", rs.joinIntoString (","), nullptr);
+    uiState.setProperty ("myOrder", os.joinIntoString (","), nullptr);
+}
+
+void BalanceProcessor::restoreMyMix()
+{
+    if (! jpk::lab::MyMixSnapshot::restore (apvts, uiState)) setParamValue (pid::fader, 0.0f);
+    if (uiState.hasProperty ("myRoles") && uiState.hasProperty ("myOrder"))
+    {
+        auto roles = ms60::defaultRoles(); auto order = ms60::defaultOrder();
+        const auto rs = juce::StringArray::fromTokens (uiState.getProperty ("myRoles").toString(), ",", ""),
+                   os = juce::StringArray::fromTokens (uiState.getProperty ("myOrder").toString(), ",", "");
+        if (rs.size() == kTracks && os.size() == kTracks)
+        {
+            std::array<bool, kTracks> seen {}; bool ok = true;
+            for (int i = 0; i < kTracks; ++i)
+            {
+                roles[(size_t) i] = juce::jlimit (0, ms60::kNumRoles - 1, rs[i].getIntValue());
+                order[(size_t) i] = juce::jlimit (0, kTracks - 1, os[i].getIntValue());
+                if (seen[(size_t) order[(size_t) i]]) ok = false;
+                seen[(size_t) order[(size_t) i]] = true;
+            }
+            hub->setRoles (roles); hub->setOrder (ok ? order : ms60::defaultOrder());
+        }
+        uiState.removeProperty ("myRoles", nullptr); uiState.removeProperty ("myOrder", nullptr);
+    }
+}
+
+/** My Mix runs on the DAW audio and uses the free mission only for its genre reference; nothing is reset. */
+void BalanceProcessor::enterMyMix()
+{
+    setParamValue (pid::source, 0.0f);
+    reference = false;
+    challenge = ms60::makeChallenge (ms60::freeMission(), (uint32_t) juce::Random::getSystemRandom().nextInt() | 1u);
+    publishChallenge (false);
+}
+
+void BalanceProcessor::setMode (jpk::lab::Mode m)
+{
+    if (m == getMode()) return;
+    if (m == jpk::lab::Mode::Lessons)
+    {
+        saveMyMix();
+        modeA = (int) m;
+        setParamValue (pid::source, 1.0f);
+        setMission (juce::jlimit (0, ms60::numLessons() - 1, (int) uiState.getProperty ("lessonMission", 0)));
+    }
+    else
+    {
+        modeA = (int) m;
+        restoreMyMix();
+        enterMyMix();
+    }
+    uiState.setProperty ("mode", (int) m, nullptr);
+}
+
+std::vector<jpk::lab::GuideItem> BalanceProcessor::guideItems() const
+{
+    using jpk::lab::GuideItem; using jpk::lab::Lamp; using T = jpk::lab::Text;
+    std::vector<GuideItem> g;
+    HubSnapshot hs; copyDisplayState (hs);
+    const int gi = juce::jlimit (0, 8, (int) apvts.getRawParameterValue (pid::genre)->load());
+    bool ok = false;
+    const auto d = measuredDelta (&ok);
+    const auto t = targetDelta();
+    const int ref = refTrack (hs.roles);
+    if (ref < 0)
+    {
+        g.push_back ({ T { "基準トラックなし", "No reference track" }, {}, Lamp::Off,
+                       T { "Kick か Drum Loop がないと、基準比が出せません", "Without a Kick or Drum Loop there is nothing to measure against" } });
+    }
+    else if (gi == 0)
+    {
+        g.push_back ({ T { "ジャンルの目安", "Genre guide" }, {}, Lamp::Off,
+                       T { "下のジャンルボタンを選ぶと、各トラックの目安との差が出ます", "Pick a genre below to see each track against its guide" } });
+    }
+    else
+    {
+        const auto order = hub->getOrder();
+        for (int v = 0; v < kTracks; ++v)
+        {
+            const int c = order[(size_t) v], role = hs.roles[(size_t) c];
+            if (c == ref || role == ms60::ROff || ms60::roleGroup (role) < 0) continue;
+            GuideItem it { T { ms60::roleName (role, true), ms60::roleName (role, false) }, {}, Lamp::Off, {} };
+            if (ok && std::isfinite (d[(size_t) c]))
+            {
+                const float diff = d[(size_t) c] - t[(size_t) c];
+                it.value = (diff >= 0 ? "+" : "") + juce::String (diff, 1) + " dB";
+                const float a = std::abs (diff);
+                if (a > 3.0f || a > 1.5f)
+                {
+                    it.lamp = a > 3.0f ? Lamp::Red : Lamp::Yellow;
+                    it.reason = diff > 0 ? T { "ジャンルの目安より大きめです。フェーダーを下げてみる", "Louder than the genre guide: try pulling the fader down" }
+                                         : T { "ジャンルの目安より小さめです。フェーダーを上げてみる", "Quieter than the genre guide: try pushing the fader up" };
+                }
+                else it.lamp = Lamp::Green;
+            }
+            g.push_back (it);
+        }
+    }
+    {   // this instance's own track: true peak after the fader
+        const auto& p = hs.post[(size_t) ownSlot()];
+        GuideItem it { T { "このトラックのピーク", "This track's peak" }, p.tpDb > -150.0f ? juce::String (p.tpDb, 1) + " dBTP" : juce::String(), Lamp::Off, {} };
+        if (p.tpDb > -150.0f)
+        {
+            if (p.tpDb > -1.0f) { it.lamp = Lamp::Red; it.reason = T { "-1 dBTPを超えています。フェーダーを下げる", "Above -1 dBTP: pull the fader down" }; }
+            else it.lamp = Lamp::Green;
+        }
+        g.push_back (it);
+    }
+    return g;
 }
 
 juce::AudioProcessorEditor* BalanceProcessor::createEditor() { return new BalanceEditor (*this); }

@@ -140,7 +140,7 @@ BalanceView::BalanceView (BalanceProcessor& p) : proc (p)
     retryBtn.onClick = [this] { proc.retry(); refreshTexts(); };
     newBtn.onClick   = [this] { proc.newChallenge(); refreshTexts(); };
     prevBtn.onClick  = [this] { if (proc.getMission() > 0) { proc.setMission (proc.getMission() - 1); refreshTexts(); } };
-    nextBtn.onClick  = [this] { proc.setMission ((proc.getMission() + 1) % ms60::numMissions()); refreshTexts(); };
+    nextBtn.onClick  = [this] { proc.setMission ((proc.getMission() + 1) % ms60::numLessons()); refreshTexts(); };
     revealBtn.setClickingTogglesState (true);
     revealBtn.onClick = [this] { proc.revealed = revealBtn.getToggleState(); refreshTexts(); };
     langBtn.onClick  = [this] { proc.setJapanese (! proc.isJapanese()); refreshTexts(); };
@@ -160,7 +160,11 @@ BalanceView::BalanceView (BalanceProcessor& p) : proc (p)
         recallBtns[(size_t) i].onClick = [this, i] { proc.recallSnapshot (i); };
     }
     for (int i = 0; i < 9; ++i)
-        genreBtns[(size_t) i].onClick = [this, i] { proc.applyGenreFaders (i); };
+        genreBtns[(size_t) i].onClick = [this, i]
+        {
+            if (proc.isMyMix()) { if (auto* pr = proc.apvts.getParameter (pid::genre)) pr->setValueNotifyingHost (pr->convertTo0to1 ((float) i)); }   // My Mix: the genre is only a guide, your faders stay
+            else proc.applyGenreFaders (i);
+        };
     for (int v = 0; v < NT; ++v)
     {
         auto& f = faders[(size_t) v];
@@ -205,6 +209,9 @@ BalanceView::BalanceView (BalanceProcessor& p) : proc (p)
     sourceBox.addItemList ({ "DAW tracks", "Demo" }, 1);
     addAndMakeVisible (sourceBox);
     aSource = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (st, pid::source, sourceBox);
+    for (auto* b : { &modeMyBtn, &modeLessonBtn }) { b->setWantsKeyboardFocus (false); b->setClickingTogglesState (false); addAndMakeVisible (b); }
+    modeMyBtn.onClick = [this] { proc.setMode (jpk::lab::Mode::MyMix); refreshTexts(); };
+    modeLessonBtn.onClick = [this] { proc.setMode (jpk::lab::Mode::Lessons); refreshTexts(); };
     addChildComponent (slotBox);
     slotBox.addItemList ({ "Track 1", "Track 2", "Track 3", "Track 4", "Track 5", "Track 6", "Track 7", "Track 8" }, 1);
     aSlot = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (st, pid::slot, slotBox);
@@ -222,6 +229,7 @@ BalanceView::~BalanceView() { stopTimer(); setLookAndFeel (nullptr); }
 bool BalanceView::targetShownFor (int track) const
 {
     const auto& m = mission();
+    if (proc.isMyMix()) return ms60::roleGroup (hs.roles[(size_t) track]) >= 0 && (int) param (pid::genre) != 0;   // the genre chosen below is the guide
     if (m.kind != ms60::Kind::Fader || ! targetVisible()) return false;
     const int g = ms60::roleGroup (hs.roles[(size_t) track]);
     return g >= 0 && (m.scoreMask & (1 << g)) != 0;
@@ -230,7 +238,7 @@ bool BalanceView::targetShownFor (int track) const
 void BalanceView::refreshMissionBox()
 {
     missionBox.clear (juce::dontSendNotification);
-    for (int i = 0; i < ms60::numMissions(); ++i)
+    for (int i = 0; i < ms60::numLessons(); ++i)
     {
         const auto& m = ms60::missionAt (i);
         missionBox.addItem ((proc.getProgress().isPassed (m.code) ? u8 ("✓ ") : juce::String ("    ")) + m.code + "  " + m.title.get (ja()), i + 1);
@@ -241,6 +249,13 @@ void BalanceView::refreshMissionBox()
 void BalanceView::refreshTexts()
 {
     const bool j = ja();
+    modeMyBtn.setButtonText (u8 (jpk::lab::modeName (jpk::lab::Mode::MyMix, j)));
+    modeLessonBtn.setButtonText (u8 (jpk::lab::modeName (jpk::lab::Mode::Lessons, j)));
+    modeMyBtn.setToggleState (proc.isMyMix(), juce::dontSendNotification);
+    modeLessonBtn.setToggleState (! proc.isMyMix(), juce::dontSendNotification);
+    modeMyBtn.setTooltip (tr ("自分の曲：このトラックの DAW 音声にフェーダーがかかります。判定・点数・Demo はありません", "My Mix: the fader acts on this track's DAW audio. No judging, no score, no Demo"));
+    modeLessonBtn.setTooltip (tr ("練習：ミッションと判定（Demo）。自分の曲のフェーダー・役割・並びは退避され、戻ると復元されます", "Lessons: missions and judging (Demo). Your faders, roles and order are kept and restored when you return"));
+    guide = proc.guideItems();
     const auto& m = mission();
     refreshMissionBox();
     levelBox.clear (juce::dontSendNotification);
@@ -304,6 +319,11 @@ void BalanceView::refreshTexts()
 
 void BalanceView::timerCallback()
 {
+    {
+        const int md = proc.isMyMix() ? 0 : 1;
+        if (md != lastMode) { lastMode = md; refreshTexts(); }
+        if (md == 0 && (++guideTick % 5) == 0) guide = proc.guideItems();
+    }
     proc.copyDisplayState (hs);
     delta = proc.measuredDelta (&deltaValid);
     score = proc.currentScore();
@@ -383,11 +403,11 @@ void BalanceView::paint (juce::Graphics& g)
     juce::ColourGradient bg (juce::Colour (0xff1a1e24), 0.0f, 0.0f, kBg, 0.0f, (float) getHeight(), false);
     g.setGradientFill (bg); g.fillAll();
     paintHeader (g);
-    paintCard (g, cardArea);
+    if (proc.isMyMix()) paintMyMixCard (g, cardArea); else paintCard (g, cardArea);
     for (int v = 0; v < NT; ++v) paintStrip (g, v, stripAreas[(size_t) v]);
     paintTools (g, toolsArea);
     paintMeters (g, meterArea);
-    paintResult (g, resultArea);
+    if (proc.isMyMix()) paintGuide (g, resultArea); else paintResult (g, resultArea);
 }
 
 void BalanceView::paintHeader (juce::Graphics& g)
@@ -448,6 +468,60 @@ juce::String BalanceView::coachText (const jpk::lab::ScoreResult& sc) const
     const auto name = worst->name.get (ja());
     return worst->error() > 0.0f ? name + tr (" が目標より大きいです。そのフェーダーを下げます。", " is above the target. Bring its fader down.")
                                  : name + tr (" が目標より小さいです。そのフェーダーを上げます。", " is below the target. Push its fader up.");
+}
+
+void BalanceView::paintMyMixCard (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    drawPanelSurface (g, area.toFloat(), kPanel, kGold);
+    const bool j = ja();
+    auto r = area.reduced (14, 12);
+    drawEyebrow (g, r.removeFromTop (16), "MY MIX");
+    auto titleRow = r.removeFromTop (26);
+    drawPill (g, titleRow.removeFromLeft (56).reduced (0, 2).toFloat(), "MSN060", kGold, uiFont (10.5f, true));
+    g.setColour (kText); g.setFont (uiFont (14.0f, true));
+    g.drawText (tr ("自分の曲のバランス", "Balance of your song"), titleRow.withTrimmedLeft (6), juce::Justification::centredLeft);
+    g.setColour (kText.withAlpha (0.88f)); g.setFont (uiFont (10.5f));
+    g.drawFittedText (tr ("曲のトラックごとに1つ挿します（8トラックまで）。どの画面からも8本のフェーダーを動かせます。点数や判定はありません。",
+                          "Insert one per track of your song (up to eight). Any window moves all eight faders. No score, no judging."),
+                      r.removeFromTop (84), juce::Justification::topLeft, 6);
+    drawEyebrow (g, r.removeFromTop (16), "THIS TRACK");
+    r.removeFromTop (28 + 10);   // slotBox
+    g.setColour (kMuted); g.setFont (uiFont (9.5f));
+    g.drawFittedText (tr ("このインスタンスが担当するトラックです。DAW の音声にフェーダーだけがかかり、0 dB ならそのまま素通しです。\n\n下のジャンルボタンを選ぶと、各トラックの目安（金線）と差が出ます。Flat 以外が目安です。\n\n練習は Demo で行います。自分の曲のフェーダー・役割・並びは退避され、戻ると復元されます。",
+                          "The track this instance handles. Only the fader acts on the DAW audio; at 0 dB it passes bit for bit.\n\nPick a genre below to see each track against its guide (gold line); Flat is no guide.\n\nLessons use the Demo. Your faders, roles and order are kept and restored when you return."),
+                      r.removeFromTop (230), juce::Justification::topLeft, 14);
+    juce::ignoreUnused (j);
+}
+
+void BalanceView::paintGuide (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    drawPanelSurface (g, area.toFloat(), kPanel, kGold);
+    auto r = area.reduced (14, 10);
+    g.setColour (kGold); g.setFont (uiFont (12.0f, true));
+    g.drawText (tr ("ガイド", "GUIDE"), r.removeFromTop (24), juce::Justification::centredLeft);
+    g.setColour (kMuted); g.setFont (uiFont (9.5f));
+    g.drawFittedText (tr ("目安です。点数ではありません。", "A rule of thumb, not a score."), r.removeFromTop (18), juce::Justification::topLeft, 1);
+    r.removeFromTop (6);
+    bool any = false;
+    for (const auto& it : guide)
+    {
+        const bool flag = it.lamp == jpk::lab::Lamp::Yellow || it.lamp == jpk::lab::Lamp::Red;
+        if (! flag && it.lamp != jpk::lab::Lamp::Off) continue;
+        if (it.lamp == jpk::lab::Lamp::Off && it.reason.get (true)[0] == 0) continue;
+        any = true;
+        auto row = r.removeFromTop (58);
+        auto dot = row.removeFromLeft (22).removeFromTop (22).withSizeKeepingCentre (12, 12).toFloat();
+        g.setColour (jpk::lab::lampColour (it.lamp)); g.fillEllipse (dot);
+        g.setColour (kText); g.setFont (uiFont (10.5f, true));
+        g.drawText (it.name.get (ja()) + "  " + it.value, row.removeFromTop (20), juce::Justification::centredLeft);
+        g.setColour (kText.withAlpha (0.88f)); g.setFont (uiFont (10.0f));
+        g.drawFittedText (it.reason.get (ja()), row, juce::Justification::topLeft, 2);
+    }
+    if (! any && r.getHeight() > 40 && ! guide.empty() && guide.front().lamp != jpk::lab::Lamp::Off)
+    {
+        g.setColour (kPass); g.setFont (uiFont (11.0f));
+        g.drawFittedText (tr ("気になる点はありません。", "Nothing stands out."), r, juce::Justification::topLeft, 2);
+    }
 }
 
 void BalanceView::paintCard (juce::Graphics& g, juce::Rectangle<int> area)
@@ -608,7 +682,7 @@ void BalanceView::paintStrip (juce::Graphics& g, int v, juce::Rectangle<int> are
         g.drawText (val, a, juce::Justification::centredLeft);
     };
     line (isRef ? tr ("基準", "reference") : tr ("基準比", "vs ref"), isRef ? juce::String ("0.0") : (numbers ? num (delta[(size_t) t], 1, true) : u8 ("••")), hue, 13.0f);
-    line (tr ("目標", "target"), mission().kind == ms60::Kind::Free ? dash() : (isRef ? juce::String ("0.0") : (targetShownFor (t) ? num (tgt[(size_t) t], 1, true) : (mission().kind == ms60::Kind::Fader && ! targetVisible() ? juce::String ("?") : dash()))), kGold, 12.0f);
+    line (tr ("目標", "target"), (mission().kind == ms60::Kind::Free && ! proc.isMyMix()) ? dash() : (isRef ? juce::String ("0.0") : (targetShownFor (t) ? num (tgt[(size_t) t], 1, true) : (mission().kind == ms60::Kind::Fader && ! targetVisible() ? juce::String ("?") : dash()))), kGold, 12.0f);
     line ("LUFS", numbers ? num (pr.lufsW) : u8 ("••"), kText, 11.0f);
 }
 
@@ -668,7 +742,7 @@ void BalanceView::paintTools (juce::Graphics& g, juce::Rectangle<int> area)
     if (m.kind == ms60::Kind::Free)
     {
         g.setColour (kMuted); g.setFont (uiFont (9.5f, true));
-        g.drawText (tr ("ジャンルの段差にフェーダーを置く（基準比）", "Put the faders at a genre's steps (vs reference)"), bottom.removeFromTop (18), juce::Justification::centredLeft);
+        g.drawText (proc.isMyMix() ? tr ("ジャンルを選ぶと、ガイドの目安（金線）になります（フェーダーは動きません）", "Pick a genre as the guide (gold line); your faders do not move") : tr ("ジャンルの段差にフェーダーを置く（基準比）", "Put the faders at a genre's steps (vs reference)"), bottom.removeFromTop (18), juce::Justification::centredLeft);
         return;
     }
     g.setColour (kMuted); g.setFont (uiFont (9.5f, true));
@@ -839,11 +913,15 @@ void BalanceView::paintResult (juce::Graphics& g, juce::Rectangle<int> area)
 //==============================================================================
 void BalanceView::resized()
 {
+    const bool mm = proc.isMyMix();
+    for (auto* c : std::initializer_list<juce::Component*> { &prevBtn, &nextBtn, &newBtn, &retryBtn, &levelBox, &missionBox, &sourceBox, &playBtn, &hintBtn, &matchBtn, &blindBtn, &refBtn, &yourBtn })
+        c->setVisible (! mm);
     auto all = getLocalBounds().reduced (12, 10);
     headerArea = all.removeFromTop (50);
     {
         auto h = headerArea.reduced (10, 9);
         h.removeFromLeft (28 + kBrandW + 10);
+        modeMyBtn.setBounds (h.removeFromLeft (70)); modeLessonBtn.setBounds (h.removeFromLeft (70)); h.removeFromLeft (10);   // My Mix | Lessons
         langBtn.setBounds (h.removeFromRight (44));
         h.removeFromRight (6);
         zoom.setBounds (h.removeFromRight (62));
@@ -928,4 +1006,5 @@ void BalanceView::resized()
         c.removeFromTop (4);
         hintBtn.setBounds (c.removeFromTop (28).reduced (1));
     }
+    if (mm) slotBox.setBounds (cardArea.getX() + 14, cardArea.getY() + 12 + 16 + 26 + 84 + 16, cardArea.getWidth() - 28, 28);
 }

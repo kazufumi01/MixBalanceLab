@@ -43,6 +43,7 @@ int main (int argc, char** argv)
     p.prepareToPlay (48000.0, 512);
     auto set = [&] (const juce::String& id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
     set (pid::source, 1);
+    p.setMode (jpk::lab::Mode::Lessons);   // the lesson checks below run in Lessons
     p.setLevel (2);
     p.setPlaying (true);
     int fails = 0;
@@ -145,8 +146,57 @@ int main (int argc, char** argv)
     pre = [&] { p.setBlind (true); };
     shot (9, 0, false, 2, "m41_blind");
     p.setBlind (false);
-    pre = [&] { p.applyGenreFaders (6); run (p, 6.0); };
-    shot (10, 0, false, 0, "m91_free");
+    p.setMode (jpk::lab::Mode::MyMix);
+    p.applyGenreFaders (1);
+    run (p, 6.0, 0.3f);
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed->setSize (BalanceView::kW, BalanceView::kH);
+        juce::Image img;
+        for (int k = 0; k < 3; ++k) { run (p, 0.2, 0.3f); if (auto* pe = dynamic_cast<BalanceEditor*> (ed.get())) pe->getView().tickForSnapshot(); img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f); }
+        juce::File f2 = dir.getChildFile ("mymix.png"); f2.deleteFile();
+        juce::FileOutputStream os (f2); juce::PNGImageFormat png; png.writeImageToStream (img, os);
+    }
+    {   // ---------------- My Mix ----------------
+        int mf = 0;
+        auto check = [&] (bool ok, const char* what) { std::printf ("  my mix: %-58s %s\n", what, ok ? "OK" : "NG"); if (! ok) ++mf; };
+        auto mk = [] (BalanceProcessor& q) { q.setPlayConfigDetails (2, 2, 48000.0, 512); q.prepareToPlay (48000.0, 512); };
+        auto setp = [] (BalanceProcessor& q, const char* id, float v) { auto* x = q.apvts.getParameter (id); x->setValueNotifyingHost (x->convertTo0to1 (v)); };
+        p.resetLayout(); p.setMode (jpk::lab::Mode::Lessons); p.setMode (jpk::lab::Mode::MyMix);
+        BalanceProcessor q; mk (q);
+        check (q.isMyMix() && ! q.isDemo() && q.apvts.getRawParameterValue (pid::source)->load() < 0.5f, "new instance starts in My Mix on the DAW audio");
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
+        auto fill = [&] (float a) { for (int i = 0; i < 512; ++i) { buf.setSample (0, i, a); buf.setSample (1, i, -a); } };
+        bool same = true;
+        for (int b = 0; b < 6; ++b) { fill (0.25f); q.processBlock (buf, midi); }
+        same = buf.getSample (0, 300) == 0.25f && buf.getSample (1, 300) == -0.25f;
+        check (same, "0 dB, Loudness Match on: bit-exact passthrough");
+        q.setChannelFaderDb (q.ownSlot(), 6.0f);   // through the hub, as the other windows do
+        for (int b = 0; b < 20; ++b) { fill (0.1f); q.processBlock (buf, midi); }
+        check (std::abs (buf.getSample (0, 300) - 0.1f * std::pow (10.0f, 6.0f / 20.0f)) < 0.002f, "fader +6 dB acts on the input");
+        // guide
+        { auto gd = q.guideItems(); check (! gd.empty(), "guide present"); }
+        for (int b = 0; b < 400; ++b) { for (int i = 0; i < 512; ++i) { const float v = 0.5f * std::sin (6.2831853f * 220.0f * (float) (b * 512 + i) / 48000.0f); buf.setSample (0, i, v); buf.setSample (1, i, v); } q.processBlock (buf, midi); }
+        q.pumpForSnapshot();
+        bool peakRed = false; for (auto& it : q.guideItems()) if (juce::String::fromUTF8 (it.name.ja) == "このトラックのピーク" && it.lamp == jpk::lab::Lamp::Red) peakRed = true;
+        check (peakRed, "hot track (+6 dB fader on a 0.5 sine) -> peak lamp red");
+        // Lessons borrows faders and roles, My Mix gives them back
+        q.setRole (0, ms60::RSnare);
+        q.setMode (jpk::lab::Mode::Lessons);
+        check (! q.isMyMix() && q.isDemo() && q.getMission() < ms60::numLessons(), "Lessons: Demo and a judged mission");
+        check (q.getRoles()[0] != ms60::RSnare, "Lessons resets the roles");
+        q.setMode (jpk::lab::Mode::MyMix);
+        check (std::abs (q.apvts.getRawParameterValue (pid::fader)->load() - 6.0f) < 0.05f && q.getRoles()[0] == ms60::RSnare && q.getMission() == ms60::freeMission(), "back to My Mix restores fader and roles");
+        // saved in Lessons -> reopens in My Mix with your values
+        q.setMode (jpk::lab::Mode::Lessons);
+        juce::MemoryBlock mb; q.getStateInformation (mb);
+        BalanceProcessor q2; mk (q2); q2.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (q2.isMyMix() && std::abs (q2.apvts.getRawParameterValue (pid::fader)->load() - 6.0f) < 0.05f, "saved in Lessons -> reopens in My Mix with your fader");
+        q.setMode (jpk::lab::Mode::MyMix);
+        p.resetLayout();
+        std::printf ("my mix checks: fails=%d\n", mf);
+        fails += mf;
+    }
     prefs.setValue ("MSN060.passed", savedPassed); prefs.setValue ("MSN060.hints", savedHints);
     if (savedPassed.isEmpty()) prefs.removeValue ("MSN060.passed");
     if (savedHints.isEmpty()) prefs.removeValue ("MSN060.hints");

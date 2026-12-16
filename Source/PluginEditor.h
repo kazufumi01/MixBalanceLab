@@ -103,6 +103,8 @@ private:
     bool targetShownFor (int track) const;
     bool numbersVisible() const { return ! proc.isBlind() || proc.revealed || (proc.hasJudged && ! proc.judgedStale); }
     void judge();
+    void paintMyMixCard (juce::Graphics&, juce::Rectangle<int>);
+    void paintGuide (juce::Graphics&, juce::Rectangle<int>);
 
     void paintHeader (juce::Graphics&);
     void paintCard (juce::Graphics&, juce::Rectangle<int>);
@@ -122,6 +124,9 @@ private:
     bool deltaValid = false;
 
     juce::ComboBox missionBox, levelBox, sourceBox, slotBox, varBox;
+    juce::TextButton modeMyBtn, modeLessonBtn;   // header: My Mix | Lessons
+    std::vector<jpk::lab::GuideItem> guide;
+    int lastMode = -1, guideTick = 0;
     juce::TextButton prevBtn, retryBtn, newBtn, nextBtn, revealBtn, langBtn, hintBtn, playBtn, judgeBtn, zeroBtn, refBtn, yourBtn, loopBtn, layoutBtn;
     juce::ToggleButton liveBtn, matchBtn, blindBtn;
     std::array<juce::Slider, NT> faders;

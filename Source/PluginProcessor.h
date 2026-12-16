@@ -10,6 +10,7 @@
 #include "BalanceHub.h"
 #include "Missions.h"
 #include "DemoBank.h"
+#include "MyMix.h"
 
 namespace pid
 {
@@ -105,7 +106,14 @@ public:
     juce::SharedResourcePointer<BalanceHub> hub;
 
     // tracks: Demo = the eight stem faders; DAW = own track via apvts, the others via the hub
-    bool isDemo() const { return apvts.getRawParameterValue (pid::source)->load() > 0.5f; }
+    bool isDemo() const { return ! isMyMix() && apvts.getRawParameterValue (pid::source)->load() > 0.5f; }
+
+    // ---- My Mix / Lessons (common spec: Claude doc "MSN共通仕様案：自分の曲モード") ----
+    // My Mix: this instance is one real track of your song (fader on the DAW audio, up to 8 tracks via the hub); no Demo, no judging.
+    jpk::lab::Mode getMode() const { return (jpk::lab::Mode) modeA.load(); }
+    bool isMyMix() const { return modeA.load() == (int) jpk::lab::Mode::MyMix; }
+    void setMode (jpk::lab::Mode m);
+    std::vector<jpk::lab::GuideItem> guideItems() const;
     int ownSlot() const { return juce::jlimit (0, ms60::kTracks - 1, (int) apvts.getRawParameterValue (pid::slot)->load()); }
     bool isDemoRunning() const { return demoRunning.load(); }
     float getChannelFaderDb (int ch) const;
@@ -178,6 +186,9 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void setParamValue (const char* id, float plainVal);
     void publishChallenge (bool resetFaders = true);
+    void saveMyMix();
+    void restoreMyMix();
+    void enterMyMix();
     void updateRefDb();
     int windowBlocks() const;
 
@@ -188,6 +199,7 @@ private:
     std::array<std::atomic<float>, N8> hiddenDb, refDb;
     std::atomic<bool> reference { false }, playing { false }, restartSource { false }, meterReset { false }, demoRunning { false };
     std::atomic<int> variation { 0 };
+    std::atomic<int> modeA { (int) jpk::lab::Mode::MyMix };
     bool lastDemo = true, lastRun = false;
     float fade = 0.0f;
 
