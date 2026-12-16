@@ -1,547 +1,446 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-juce::AudioProcessorValueTreeState::ParameterLayout MixBalanceProcessor::createLayout()
+namespace
+{
+inline float dbToGain (float db) { return std::pow (10.0f, db / 20.0f); }
+const double kBpm[StemSynth::kNumVariations] { 96.0, 116.0, 84.0, 124.0, 92.0 };
+using ms60::kTracks;
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout BalanceProcessor::createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout l;
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::slot, 1 }, "Track Slot",
-        StringArray { "1 Kick", "2 Bass", "3 Snare", "4 Vocal / Lead" }, 0));
-
-    auto trimRange  = NormalisableRange<float> (-24.0f, 24.0f, 0.1f);
-    auto faderRange = NormalisableRange<float> (-48.0f, 10.0f, 0.1f);
-
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::trim,  1 }, "Input Gain", trimRange,  0.0f));
-    l.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::fader, 1 }, "Main Fader", faderRange, 0.0f));
-
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { pid::stemMode, 1 }, "Internal 4-Stem", false));
-
-    for (int i = 0; i < 4; ++i)
-    {
-        const String n = String (i + 1);
-        l.add (std::make_unique<AudioParameterFloat> (ParameterID { stemTrimId (i),  1 }, "Stem " + n + " Input Gain", trimRange,  0.0f));
-        l.add (std::make_unique<AudioParameterFloat> (ParameterID { stemFaderId (i), 1 }, "Stem " + n + " Main Fader", faderRange, 0.0f));
-    }
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::metric, 1 }, "Target Metric",
-        StringArray { "LUFS-M", "VU", "RMS", "Peak" }, 0));
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::genre, 1 }, "Genre Target",
-        StringArray { "Flat", "J-Pop", "K-Pop", "R&B", "EDM", "Hip-Hop", "Rock", "Indie Pop", "Indie Rock" }, 0));
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::stage, 1 }, "Training Stage",
-        StringArray { "Step 1: Input Trim", "Step 2: Genre Fader" }, 0));
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::tolerance, 1 }, "Tolerance",
-        StringArray { "Easy (+-1.5 dB)", "Normal (+-0.8 dB)", "Pro (+-0.3 dB)" }, 1));
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::consoleSkin, 1 }, "Console Type",
-        StringArray { "Auto (by Genre)", "Lab Reference", "4K Solid-State", "73 Class-A", "US Discrete" }, 0));
-
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { pid::consoleCol, 1 }, "Console Color", false));
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { pid::loudMatch,  1 }, "Auto Loudness Match", true));
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::vuRef, 1 }, "VU Reference",
-        StringArray { "-18 dBFS", "-14 dBFS", "-20 dBFS" }, 0));
-
-    l.add (std::make_unique<AudioParameterChoice> (
-        ParameterID { pid::stemVar, 1 }, "Stem Variation",
-        StringArray { "Pop Groove (96 BPM)", "Dance / K-Pop (116 BPM)", "R&B / Neo-Soul (84 BPM)", "Rock / Indie (124 BPM)", "Hip-Hop / Trap (92 BPM)" }, 0));
-
+    const auto fr = NormalisableRange<float> (kFaderMin, kFaderMax, 0.1f);
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::source, 1 }, "Source", StringArray { "DAW tracks", "Demo" }, 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::slot, 1 }, "This track",
+                                                   StringArray { "Track 1", "Track 2", "Track 3", "Track 4", "Track 5", "Track 6", "Track 7", "Track 8" }, 0));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::fader, 1 }, "Fader", fr, 0.0f));
+    for (int i = 0; i < kTracks; ++i)
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { stemFaderId (i), 1 }, "Demo Fader " + String (i + 1), fr, 0.0f));
+    StringArray g; for (const auto& x : ms60::genres()) g.add (x.name);
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::genre, 1 }, "Genre", g, 0));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { pid::loudMatch, 1 }, "Loudness Match", true));
     return l;
 }
 
-MixBalanceProcessor::MixBalanceProcessor()
+BalanceProcessor::BalanceProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "MixBalanceLab", createLayout())
+      apvts (*this, nullptr, "MSN060", createLayout())
 {
-    // Default uncalibrated multitrack offsets for Internal 4-Stem practice
-    const float defaults[4] = { -2.4f, +2.8f, -3.6f, +1.6f };
-    for (int i = 0; i < 4; ++i)
-        stemRawOffsetDb[(size_t) i].store (defaults[i]);
-
-    const int claimed = hub->claimInitialSlot (this);
-    setParamValue (pid::slot, (float) claimed);
-
-    const bool isJa = juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("ja")
-                   || juce::SystemStats::getDisplayLanguage().startsWithIgnoreCase ("ja");
-    uiState.setProperty ("lang", isJa ? "ja" : "en", nullptr);
-    uiState.setProperty ("viewMode", 0, nullptr);
-    uiState.setProperty ("drawerOpen", true, nullptr);
-    uiState.setProperty ("blind", false, nullptr);
-    uiState.setProperty ("lesson", 0, nullptr);
-
+    for (int i = 0; i < kTracks; ++i) { hiddenDb[(size_t) i] = 0.0f; refDb[(size_t) i] = 0.0f; }
+    setParamValue (pid::slot, (float) hub->claimInitialSlot (this));
+    const bool ja = juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("ja")
+                 || juce::SystemStats::getDisplayLanguage().startsWithIgnoreCase ("ja");
+    uiState.setProperty ("ja", ja, nullptr);
+    challenge = ms60::makeChallenge (0, (uint32_t) juce::Random::getSystemRandom().nextInt() | 1u);
+    publishChallenge (true);
     startTimerHz (30);
 }
 
-MixBalanceProcessor::~MixBalanceProcessor()
+BalanceProcessor::~BalanceProcessor()
 {
     stopTimer();
     hub->releaseOwner (this);
 }
 
-bool MixBalanceProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+bool BalanceProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
     const auto out = l.getMainOutputChannelSet();
-    if (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono())
-        return false;
+    if (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono()) return false;
     return l.getMainInputChannelSet() == out;
 }
 
-void MixBalanceProcessor::prepareToPlay (double sampleRate, int)
+int BalanceProcessor::windowBlocks() const
 {
-    sr = std::max (8000.0, sampleRate);
-    stemSynth.prepare (sr);
-    for (int c = 0; c < 4; ++c)
-    {
-        smoothTrim[(size_t) c].reset (sr, 0.020);
-        smoothFader[(size_t) c].reset (sr, 0.020);
-        smoothTrim[(size_t) c].setCurrentAndTargetValue ((float) meter::fromDb (getChannelTrimDb (c)));
-        const float fd = getChannelFaderDb (c);
-        smoothFader[(size_t) c].setCurrentAndTargetValue (fd <= -47.9f ? 0.0f : (float) meter::fromDb (fd));
-        consoleColorDsp[(size_t) c].prepare (sr);
-        preProbes[(size_t) c].prepare (sr);
-        postProbes[(size_t) c].prepare (sr);
-    }
-    smoothLoudMatch.reset (sr, 0.030);
-    smoothLoudMatch.setCurrentAndTargetValue (1.0f);
+    if (! isDemo()) return 30;
+    return juce::jlimit (10, WindowLoudness::kMaxBlocks, (int) std::round (8.0 * 60.0 / kBpm[juce::jlimit (0, 4, variation.load())] / 0.1));
 }
 
-void MixBalanceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+int BalanceProcessor::refTrack (const std::array<int, kTracks>& roles)
+{
+    for (int i = 0; i < kTracks; ++i) if (roles[(size_t) i] == ms60::RKick) return i;
+    for (int i = 0; i < kTracks; ++i) if (roles[(size_t) i] == ms60::RLoop) return i;
+    return -1;
+}
+
+void BalanceProcessor::setDrumLoop (bool on)
+{
+    auto r = hub->getRoles();
+    if (on) { r[0] = ms60::RLoop; r[2] = ms60::ROff; r[3] = ms60::ROff; }
+    else    { r[0] = ms60::RKick; r[2] = ms60::RSnare; r[3] = ms60::RHat; }
+    hub->setRoles (r);
+    meterReset = true;
+    lastToolChange = juce::Time::getMillisecondCounterHiRes();
+}
+
+void BalanceProcessor::prepareToPlay (double sampleRate, int)
+{
+    sr = std::max (8000.0, sampleRate);
+    demo.prepare (sr);
+    for (int c = 0; c < kTracks; ++c)
+    {
+        for (auto* s : { &smoothFader[(size_t) c], &smoothHidden[(size_t) c], &smoothRef[(size_t) c] }) s->reset (sr, 0.02);
+        smoothFader[(size_t) c].setCurrentAndTargetValue (dbToGain (getChannelFaderDb (c)));
+        smoothHidden[(size_t) c].setCurrentAndTargetValue (dbToGain (hiddenDb[(size_t) c].load()));
+        smoothRef[(size_t) c].setCurrentAndTargetValue (dbToGain (refDb[(size_t) c].load()));
+        probes[(size_t) c].prepare (sr);
+        win[(size_t) c].prepare (sr);
+    }
+    for (auto* s : { &smoothMatch, &smoothRefMatch, &smoothAB }) s->reset (sr, 0.03);
+    smoothMatch.setCurrentAndTargetValue (1.0f); smoothRefMatch.setCurrentAndTargetValue (1.0f); smoothAB.setCurrentAndTargetValue (0.0f);
+    fade = 0.0f;
+}
+
+void BalanceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals nd;
     const int N = buffer.getNumSamples();
-    const int numIn  = getTotalNumInputChannels();
-    const int numOut = getTotalNumOutputChannels();
-    for (int c = numIn; c < numOut; ++c)
-        buffer.clear (c, 0, N);
+    const int numIn = getTotalNumInputChannels(), numOut = getTotalNumOutputChannels();
+    for (int c = numIn; c < numOut; ++c) buffer.clear (c, 0, N);
+    if (N == 0 || numOut == 0) return;
 
-    const bool stemsOn = isInternalStemMode();
-    stemSynth.setVariation ((int) apvts.getRawParameterValue (pid::stemVar)->load());
-    if (stemsOn != lastStemMode)
+    const bool demoSel = isDemo();
+    if (demoSel != lastDemo) { lastDemo = demoSel; meterReset = true; }
+    const int wb = windowBlocks();
+    for (auto& w : win) w.setWindow (wb);
+
+    bool runDemo = false;
+    bool play = false;
+    if (demoSel)
     {
-        lastStemMode = stemsOn;
-        audioResetRequested = true;
+        demo.setVariation (variation.load());
+        if (restartSource.exchange (false)) { demo.resetPosition(); for (auto& w : win) w.reset(); }
+        play = playing.load();
+        runDemo = play || fade > 0.0f;
     }
+    demoRunning = runDemo;
+    if (runDemo != lastRun) { lastRun = runDemo; meterReset = true; }
+    if (meterReset.exchange (false))
+        for (int c = 0; c < kTracks; ++c) { probes[(size_t) c].reset(); win[(size_t) c].reset(); }
 
-    if (audioResetRequested.exchange (false))
+    const bool loud = apvts.getRawParameterValue (pid::loudMatch)->load() > 0.5f;
+    float* L = buffer.getWritePointer (0);
+    float* R = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
+
+    if (runDemo)
     {
-        for (int c = 0; c < 4; ++c)
+        const auto roles = hub->getRoles();
+        std::array<bool, kTracks> aud {};
+        double sumU = 0, sumR = 0; int active = 0;
+        for (int s = 0; s < kTracks; ++s)
         {
-            preProbes[(size_t) c].reset();
-            postProbes[(size_t) c].reset();
-            consoleColorDsp[(size_t) c].reset();
-        }
-        stemSynth.resetPosition();
-    }
-
-    const int genreIdx = (int) apvts.getRawParameterValue (pid::genre)->load();
-    const int skinChoice = (int) apvts.getRawParameterValue (pid::consoleSkin)->load();
-    const int resolvedSkin = mbl::resolveConsoleSkin (skinChoice, genreIdx); // 1:Lab, 2:4K, 3:73, 4:US
-    const int colorModel = resolvedSkin - 1;                                // 0:Lab, 1:4K, 2:73, 3:US
-    const bool colorOn = apvts.getRawParameterValue (pid::consoleCol)->load() > 0.5f;
-    const bool loudMatchOn = apvts.getRawParameterValue (pid::loudMatch)->load() > 0.5f;
-    const int stageIdx = (int) apvts.getRawParameterValue (pid::stage)->load();
-
-    if (! stemsOn)
-    {
-        // ── DAW 4-Track Mode (Default) ─────────────────────────────────────────
-        const int mySlot = ownSlot();
-        const float trimDb  = apvts.getRawParameterValue (pid::trim)->load();
-        const float faderDb = apvts.getRawParameterValue (pid::fader)->load();
-        const bool audible  = hub->isChannelAudible (mySlot);
-
-        const float targetTrimLin  = (float) meter::fromDb (trimDb);
-        const float targetFaderLin = (! audible || faderDb <= -47.9f) ? 0.0f : (float) meter::fromDb (faderDb);
-        const float matchDb = (loudMatchOn && stageIdx == 1) ? hub->currentDawLoudnessMatchDb() : 0.0f;
-        const float targetMatchLin = (float) meter::fromDb (matchDb);
-
-        smoothTrim[0].setTargetValue (targetTrimLin);
-        smoothFader[0].setTargetValue (targetFaderLin);
-        smoothLoudMatch.setTargetValue (targetMatchLin);
-
-        // Exact bit-transparent fast path when all gains are unity (0.0 dB), audible, and Console Color is settled OFF!
-        const bool isUnityBypass = audible
-                                && std::abs (trimDb) < 1e-4f
-                                && std::abs (faderDb) < 1e-4f
-                                && std::abs (matchDb) < 1e-4f
-                                && ! smoothTrim[0].isSmoothing()
-                                && ! smoothFader[0].isSmoothing()
-                                && ! smoothLoudMatch.isSmoothing()
-                                && ! colorOn;
-
-        float* chL = numOut > 0 ? buffer.getWritePointer (0) : nullptr;
-        float* chR = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
-
-        for (int i = 0; i < N; ++i)
-        {
-            float l = (numIn > 0) ? buffer.getSample (0, i) : 0.0f;
-            float r = (numIn > 1) ? buffer.getSample (1, i) : l;
-
-            if (isUnityBypass)
-            {
-                consoleColorDsp[0].processStereo (l, r, false, colorModel);
-                preProbes[0].processStereo (l, r);
-                postProbes[0].processStereo (l, r);
-                // Leave buffer samples 100% untouched for bit-exact pass-through!
-            }
-            else
-            {
-                const float gTrim  = smoothTrim[0].getNextValue();
-                const float gFader = smoothFader[0].getNextValue();
-                const float gMatch = smoothLoudMatch.getNextValue();
-
-                l *= gTrim;
-                r *= gTrim;
-                consoleColorDsp[0].processStereo (l, r, colorOn, colorModel);
-                preProbes[0].processStereo (l, r);
-
-                const float postL = l * gFader;
-                const float postR = r * gFader;
-                postProbes[0].processStereo (postL, postR);
-
-                if (chL) chL[i] = postL * gMatch;
-                if (chR) chR[i] = postR * gMatch;
-            }
-        }
-    }
-    else
-    {
-        // ── Internal 4-Stem Mode (Single-instance / Standalone full 4ch mixer) ─
-        std::array<float, 4> fadersNow {};
-        std::array<bool, 4> aud {};
-        for (int s = 0; s < 4; ++s)
-        {
-            const float rawOff = stemRawOffsetDb[(size_t) s].load();
-            const float tDb = apvts.getRawParameterValue (stemTrimId (s))->load();
-            const float fDb = apvts.getRawParameterValue (stemFaderId (s))->load();
-            fadersNow[(size_t) s] = fDb;
+            const float f = apvts.getRawParameterValue (stemFaderId (s))->load(), h = hiddenDb[(size_t) s].load(), r = refDb[(size_t) s].load();
+            smoothFader[(size_t) s].setTargetValue (dbToGain (f));
+            smoothHidden[(size_t) s].setTargetValue (dbToGain (h));
+            smoothRef[(size_t) s].setTargetValue (dbToGain (r));
             aud[(size_t) s] = hub->isChannelAudible (s);
-
-            smoothTrim[(size_t) s].setTargetValue ((float) meter::fromDb (rawOff + tDb));
-            smoothFader[(size_t) s].setTargetValue ((! aud[(size_t) s] || fDb <= -47.9f) ? 0.0f : (float) meter::fromDb (fDb));
+            if (roles[(size_t) s] != ms60::ROff) { sumU += std::pow (10.0, (f + h) / 10.0); sumR += std::pow (10.0, r / 10.0); ++active; }
         }
-
-        // Loudness Match across the 4 stems (in Step 2 Genre comparison)
-        double sumRef = 4.0, sumCur = 0.0;
-        for (int s = 0; s < 4; ++s)
-            sumCur += fadersNow[(size_t) s] <= -47.9f ? 0.0 : std::pow (10.0, (double) fadersNow[(size_t) s] / 10.0);
-        const double matchDb = (loudMatchOn && stageIdx == 1 && sumCur > 1e-6)
-                             ? juce::jlimit (-9.0, 9.0, -10.0 * std::log10 (sumCur / sumRef))
-                             : 0.0;
-        smoothLoudMatch.setTargetValue ((float) meter::fromDb (matchDb));
-
-        float* outL = numOut > 0 ? buffer.getWritePointer (0) : nullptr;
-        float* outR = numOut > 1 ? buffer.getWritePointer (1) : nullptr;
+        // Loudness Match: both balances back to the loudness of Flat (equal tracks), so A/B compares only the balance
+        const double nAct = std::max (1, active);
+        smoothMatch.setTargetValue (loud && sumU > 1e-9 ? (float) std::pow (10.0, juce::jlimit (-9.0, 9.0, -10.0 * std::log10 (sumU / nAct)) / 20.0) : 1.0f);
+        smoothRefMatch.setTargetValue (loud && sumR > 1e-9 ? (float) std::pow (10.0, juce::jlimit (-9.0, 9.0, -10.0 * std::log10 (sumR / nAct)) / 20.0) : 1.0f);
+        smoothAB.setTargetValue (reference.load() ? 1.0f : 0.0f);
+        const float fadeStep = 1.0f / (float) (0.02 * sr);
 
         for (int i = 0; i < N; ++i)
         {
-            float sL[4], sR[4];
-            stemSynth.getSampleFrame (i, sL, sR);
-            const float gMatch = smoothLoudMatch.getNextValue();
-            float mixL = 0.0f, mixR = 0.0f;
-
-            for (int s = 0; s < 4; ++s)
+            float fl[ms60::kNumRoles], fr[ms60::kNumRoles];
+            demo.getFrame (i, fl, fr);
+            const float gm = smoothMatch.getNextValue(), grm = smoothRefMatch.getNextValue(), ab = smoothAB.getNextValue();
+            float uL = 0, uR = 0, rL = 0, rR = 0;
+            for (int s = 0; s < kTracks; ++s)
             {
-                const float gT = smoothTrim[(size_t) s].getNextValue();
-                const float gF = smoothFader[(size_t) s].getNextValue();
-
-                float l = sL[s] * gT;
-                float r = sR[s] * gT;
-                consoleColorDsp[(size_t) s].processStereo (l, r, colorOn, colorModel);
-                preProbes[(size_t) s].processStereo (l, r);
-
-                const float pL = l * gF;
-                const float pR = r * gF;
-                postProbes[(size_t) s].processStereo (pL, pR);
-
-                mixL += pL;
-                mixR += pR;
+                const float gh = smoothHidden[(size_t) s].getNextValue(), gf = smoothFader[(size_t) s].getNextValue(), gr = smoothRef[(size_t) s].getNextValue();
+                const int role = roles[(size_t) s];
+                const float yl = fl[role] * gh * gf, yr = fr[role] * gh * gf;   // recording level × your fader (Off = silence)
+                probes[(size_t) s].processStereo (yl, yr);                       // metered before Solo / Cut and Loudness Match
+                win[(size_t) s].process (yl, yr, true);
+                if (aud[(size_t) s]) { uL += yl; uR += yr; rL += fl[role] * gr; rR += fr[role] * gr; }
             }
-            if (outL) outL[i] = mixL * gMatch * 0.7071f; // -3 dB summing headroom so 4 stems at -16 LUFS never clip
-            if (outR) outR[i] = mixR * gMatch * 0.7071f;
+            // −12 dB summing headroom: eight tracks at −16 LUFS sum to about −19 LUFS
+            const float oL = 0.25f * ((1.0f - ab) * uL * gm + ab * rL * grm);
+            const float oR = 0.25f * ((1.0f - ab) * uR * gm + ab * rR * grm);
+            fade = play ? std::min (1.0f, fade + fadeStep) : std::max (0.0f, fade - fadeStep);
+            const float inL = L[i], inR = R != nullptr ? R[i] : inL;
+            L[i] = inL * (1.0f - fade) + oL * fade;
+            if (R != nullptr) R[i] = inR * (1.0f - fade) + oR * fade;
         }
-        stemSynth.advance (N);
+        demo.advance (N);
+        return;
+    }
+
+    // DAW: this instance is one track. With the Demo selected but stopped it passes the audio and only measures.
+    const int slot = ownSlot();
+    const float fdb = demoSel ? 0.0f : apvts.getRawParameterValue (pid::fader)->load();
+    const bool audible = demoSel ? true : hub->isChannelAudible (slot);
+    const float matchDb = (loud && ! demoSel) ? hub->currentDawLoudnessMatchDb() : 0.0f;
+    smoothFader[0].setTargetValue (dbToGain (fdb));
+    smoothHidden[0].setTargetValue (audible ? 1.0f : 0.0f);   // Solo / Cut / Off gate
+    smoothMatch.setTargetValue (dbToGain (matchDb));
+    const bool unity = audible && std::abs (fdb) < 1e-4f && std::abs (matchDb) < 1e-4f
+                    && ! smoothFader[0].isSmoothing() && ! smoothHidden[0].isSmoothing() && ! smoothMatch.isSmoothing();
+    for (int i = 0; i < N; ++i)
+    {
+        const float xl = L[i], xr = R != nullptr ? R[i] : xl;
+        if (unity)   // bit-exact pass-through at 0 dB
+        {
+            probes[0].processStereo (xl, xr);
+            win[0].process (xl, xr, false);
+            continue;
+        }
+        const float gf = smoothFader[0].getNextValue(), ga = smoothHidden[0].getNextValue(), gm = smoothMatch.getNextValue();
+        const float yl = xl * gf, yr = xr * gf;
+        probes[0].processStereo (yl, yr);
+        win[0].process (yl, yr, false);
+        L[i] = yl * ga * gm;
+        if (R != nullptr) R[i] = yr * ga * gm;
     }
 }
 
-void MixBalanceProcessor::timerCallback()
+void BalanceProcessor::updateRefDb()
 {
-    const double refDb = vuRefDbFromChoice ((int) apvts.getRawParameterValue (pid::vuRef)->load());
-    auto readProbe = [refDb] (meter::ChannelProbe& pr) -> ChannelMeterReading
+    const auto roles = hub->getRoles();
+    const auto& m = ms60::missionAt (challenge.mission);
+    const int gi = m.kind == ms60::Kind::Free ? juce::jlimit (0, 8, (int) apvts.getRawParameterValue (pid::genre)->load()) : juce::jlimit (0, 8, challenge.genre);
+    const auto& d = ms60::genres()[(size_t) gi].delta;
+    for (int i = 0; i < kTracks; ++i) refDb[(size_t) i] = d[(size_t) roles[(size_t) i]];
+}
+
+void BalanceProcessor::timerCallback()
+{
+    auto readProbe = [] (meter::ChannelProbe& pr, const WindowLoudness& w)
     {
         ChannelMeterReading r;
-        r.peakDb  = pr.takePeakDb();
-        r.tpDb    = pr.takeTpDb();
-        r.rmsDb   = pr.rmsDb();
-        r.vuDb    = pr.vuDb (refDb);
-        r.lufsM   = pr.lufsM();
-        r.energyK = pr.energyK();
+        r.peakDb = pr.takePeakDb(); r.tpDb = pr.takeTpDb(); r.rmsDb = pr.rmsDb(); r.vuDb = pr.vuDb (-18.0);
+        r.lufsM = pr.lufsM(); r.energyK = pr.energyK();
+        r.lufsW = w.lufs(); r.validW = w.valid();
         return r;
     };
-
-    if (! isInternalStemMode())
+    updateRefDb();
+    if (demoRunning.load())
     {
-        const int mySlot = ownSlot();
-        float newTrim = 0.0f, newFader = 0.0f;
-        bool gotTrim = false, gotFader = false;
-        if (hub->consumePendingForSlot (mySlot, newTrim, gotTrim, newFader, gotFader))
-        {
-            if (gotTrim)  setParamValue (pid::trim,  newTrim);
-            if (gotFader) setParamValue (pid::fader, newFader);
-        }
-
-        const ChannelMeterReading preM  = readProbe (preProbes[0]);
-        const ChannelMeterReading postM = readProbe (postProbes[0]);
-        {
-            const juce::SpinLock::ScopedLockType l (probeLock);
-            latestDawPre = preM;
-            latestDawPost = postM;
-        }
-        hub->publishSlot (mySlot, this,
-                          apvts.getRawParameterValue (pid::trim)->load(),
-                          apvts.getRawParameterValue (pid::fader)->load(),
-                          preM, postM);
-    }
-    else
-    {
-        std::array<ChannelMeterReading, 4> pr, po;
-        for (int s = 0; s < 4; ++s)
-        {
-            pr[(size_t) s] = readProbe (preProbes[(size_t) s]);
-            po[(size_t) s] = readProbe (postProbes[(size_t) s]);
-        }
+        std::array<ChannelMeterReading, kTracks> r;
+        for (int s = 0; s < kTracks; ++s) r[(size_t) s] = readProbe (probes[(size_t) s], win[(size_t) s]);
         const juce::SpinLock::ScopedLockType l (probeLock);
-        latestStemPre = pr;
-        latestStemPost = po;
+        latest = r;
+        return;
     }
+    // DAW (or Demo stopped): measure this track and publish it
+    const int slot = ownSlot();
+    float newFader = 0;
+    if (hub->consumePendingFader (slot, newFader) && ! isDemo()) setParamValue (pid::fader, newFader);
+    const float fdb = isDemo() ? 0.0f : apvts.getRawParameterValue (pid::fader)->load();
+    auto post = readProbe (probes[0], win[0]);
+    auto pre = post; pre.energyK = post.energyK / std::pow (10.0, fdb / 10.0);   // pre-fader energy for Loudness Match
+    { const juce::SpinLock::ScopedLockType l (probeLock); latest[(size_t) slot] = post; }
+    hub->publishSlot (slot, this, fdb, pre, post);
 }
 
-void MixBalanceProcessor::setParamValue (const char* id, float plainVal)
+void BalanceProcessor::setParamValue (const char* id, float plainVal)
 {
-    if (auto* p = apvts.getParameter (id))
-        p->setValueNotifyingHost (p->convertTo0to1 (plainVal));
+    if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (plainVal));
 }
 
-float MixBalanceProcessor::getChannelTrimDb (int ch) const
+float BalanceProcessor::getChannelFaderDb (int ch) const
 {
-    ch = juce::jlimit (0, 3, ch);
-    if (isInternalStemMode())
-        return apvts.getRawParameterValue (stemTrimId (ch))->load();
-    if (ch == ownSlot())
-        return apvts.getRawParameterValue (pid::trim)->load();
-    HubSnapshot hs;
-    hub->copyHubSnapshot (hs);
-    return hs.trimDb[(size_t) ch];
-}
-
-float MixBalanceProcessor::getChannelFaderDb (int ch) const
-{
-    ch = juce::jlimit (0, 3, ch);
-    if (isInternalStemMode())
-        return apvts.getRawParameterValue (stemFaderId (ch))->load();
-    if (ch == ownSlot())
-        return apvts.getRawParameterValue (pid::fader)->load();
-    HubSnapshot hs;
-    hub->copyHubSnapshot (hs);
+    ch = juce::jlimit (0, kTracks - 1, ch);
+    if (isDemo()) return apvts.getRawParameterValue (stemFaderId (ch))->load();
+    if (ch == ownSlot()) return apvts.getRawParameterValue (pid::fader)->load();
+    HubSnapshot hs; hub->copyHubSnapshot (hs);
     return hs.faderDb[(size_t) ch];
 }
 
-void MixBalanceProcessor::beginChannelGesture (int ch, bool isFader)
+void BalanceProcessor::beginChannelGesture (int ch)
 {
-    ch = juce::jlimit (0, 3, ch);
-    const char* id = nullptr;
-    if (isInternalStemMode())
-        id = isFader ? stemFaderId (ch) : stemTrimId (ch);
-    else if (ch == ownSlot())
-        id = isFader ? pid::fader : pid::trim;
-    if (id != nullptr)
-        if (auto* p = apvts.getParameter (id))
-            p->beginChangeGesture();
+    const char* id = isDemo() ? stemFaderId (ch) : (ch == ownSlot() ? pid::fader : nullptr);
+    if (id != nullptr) if (auto* p = apvts.getParameter (id)) p->beginChangeGesture();
 }
 
-void MixBalanceProcessor::endChannelGesture (int ch, bool isFader)
+void BalanceProcessor::endChannelGesture (int ch)
 {
-    ch = juce::jlimit (0, 3, ch);
-    const char* id = nullptr;
-    if (isInternalStemMode())
-        id = isFader ? stemFaderId (ch) : stemTrimId (ch);
-    else if (ch == ownSlot())
-        id = isFader ? pid::fader : pid::trim;
-    if (id != nullptr)
-        if (auto* p = apvts.getParameter (id))
-            p->endChangeGesture();
+    const char* id = isDemo() ? stemFaderId (ch) : (ch == ownSlot() ? pid::fader : nullptr);
+    if (id != nullptr) if (auto* p = apvts.getParameter (id)) p->endChangeGesture();
 }
 
-void MixBalanceProcessor::setChannelTrimDb (int ch, float db)
+void BalanceProcessor::setChannelFaderDb (int ch, float db)
 {
-    ch = juce::jlimit (0, 3, ch);
-    db = juce::jlimit (-24.0f, 24.0f, db);
-    if (isInternalStemMode())
-        setParamValue (stemTrimId (ch), db);
-    else if (ch == ownSlot())
-    {
-        setParamValue (pid::trim, db);
-        hub->setRemoteTrim (ch, db);
-    }
-    else
-        hub->setRemoteTrim (ch, db);
+    ch = juce::jlimit (0, kTracks - 1, ch);
+    db = juce::jlimit (kFaderMin, kFaderMax, db);
+    if (isDemo()) { setParamValue (stemFaderId (ch), db); return; }
+    if (ch == ownSlot()) setParamValue (pid::fader, db);
+    hub->setRemoteFader (ch, db);
 }
 
-void MixBalanceProcessor::setChannelFaderDb (int ch, float db)
+void BalanceProcessor::setAllFaders (const std::array<float, kTracks>& db)
 {
-    ch = juce::jlimit (0, 3, ch);
-    db = juce::jlimit (-48.0f, 10.0f, db);
-    if (isInternalStemMode())
-        setParamValue (stemFaderId (ch), db);
-    else if (ch == ownSlot())
-    {
-        setParamValue (pid::fader, db);
-        hub->setRemoteFader (ch, db);
-    }
-    else
-        hub->setRemoteFader (ch, db);
+    for (int c = 0; c < kTracks; ++c) { beginChannelGesture (c); setChannelFaderDb (c, db[(size_t) c]); endChannelGesture (c); }
 }
 
-void MixBalanceProcessor::resetAllFadersToZero()
+void BalanceProcessor::applyGenreFaders (int gi)
 {
-    for (int c = 0; c < 4; ++c)
-    {
-        beginChannelGesture (c, true);
-        setChannelFaderDb (c, 0.0f);
-        endChannelGesture (c, true);
-    }
-}
-
-void MixBalanceProcessor::applyGenreFaders (int genreIdx)
-{
-    const auto& allG = mbl::genres();
-    const int gi = juce::jlimit (0, (int) allG.size() - 1, genreIdx);
-    const auto& G = allG[(size_t) gi];
-    HubSnapshot hs;
-    copyDisplayState (hs);
-
-    for (int c = 0; c < 4; ++c)
-    {
-        const int role = juce::jlimit (0, 3, hs.trackRoles[(size_t) c]);
-        const float targetDb = (float) G.deltaDb[(size_t) role];
-        beginChannelGesture (c, true);
-        setChannelFaderDb (c, targetDb);
-        endChannelGesture (c, true);
-    }
+    gi = juce::jlimit (0, (int) ms60::genres().size() - 1, gi);
+    const auto roles = hub->getRoles();
+    std::array<float, kTracks> f {};
+    for (int c = 0; c < kTracks; ++c) f[(size_t) c] = ms60::genres()[(size_t) gi].delta[(size_t) roles[(size_t) c]];
+    setAllFaders (f);
     setParamValue (pid::genre, (float) gi);
-    if (gi > 0)
-        setParamValue (pid::stage, 1.0f);
 }
 
-void MixBalanceProcessor::randomizeInputChallenge()
+void BalanceProcessor::saveSnapshot (int idx)
 {
-    // If in Internal 4-Stem mode, randomize hidden raw offsets (-6.5 .. +6.5 dB) and reset Trim knobs to 0 dB!
-    // If in DAW 4-Track mode, apply random starting offsets directly to the 4 Trim knobs so user levels them!
-    if (isInternalStemMode())
-    {
-        for (int c = 0; c < 4; ++c)
-        {
-            const float r = std::round ((challengeRng.nextFloat() * 13.0f - 6.5f) * 10.0f) / 10.0f;
-            stemRawOffsetDb[(size_t) c].store (std::abs (r) < 0.8f ? (r >= 0 ? 1.8f : -1.8f) : r);
-            beginChannelGesture (c, false);
-            setChannelTrimDb (c, 0.0f);
-            endChannelGesture (c, false);
-        }
-    }
-    else
-    {
-        for (int c = 0; c < 4; ++c)
-        {
-            const float r = std::round ((challengeRng.nextFloat() * 12.0f - 6.0f) * 10.0f) / 10.0f;
-            beginChannelGesture (c, false);
-            setChannelTrimDb (c, r);
-            endChannelGesture (c, false);
-        }
-    }
-    resetAllFadersToZero();
-    setParamValue (pid::stage, 0.0f);
+    std::array<float, kTracks> f {};
+    for (int c = 0; c < kTracks; ++c) f[(size_t) c] = getChannelFaderDb (c);
+    const int gi = juce::jlimit (0, 8, (int) apvts.getRawParameterValue (pid::genre)->load());
+    hub->saveSnapshot (idx, gi, ms60::genres()[(size_t) gi].name, f);
 }
 
-void MixBalanceProcessor::saveCurrentToSnapshot (int snapIdx)
+void BalanceProcessor::recallSnapshot (int idx)
 {
-    std::array<float, 4> f {};
-    for (int c = 0; c < 4; ++c) f[(size_t) c] = getChannelFaderDb (c);
-    const int gi = juce::jlimit (0, (int) mbl::genres().size() - 1, (int) apvts.getRawParameterValue (pid::genre)->load());
-    hub->saveSnapshot (snapIdx, gi, mbl::genres()[(size_t) gi].shortName, f);
+    std::array<float, kTracks> f {}; int gi = 0;
+    if (hub->recallSnapshot (idx, f, gi)) setAllFaders (f);
 }
 
-void MixBalanceProcessor::recallSnapshotSlot (int snapIdx)
-{
-    std::array<float, 4> f {};
-    int gi = 0;
-    if (hub->recallSnapshot (snapIdx, f, gi))
-    {
-        setParamValue (pid::genre, (float) gi);
-        for (int c = 0; c < 4; ++c)
-        {
-            beginChannelGesture (c, true);
-            setChannelFaderDb (c, f[(size_t) c]);
-            endChannelGesture (c, true);
-        }
-    }
-}
-
-void MixBalanceProcessor::copyDisplayState (HubSnapshot& out) const
+void BalanceProcessor::copyDisplayState (HubSnapshot& out) const
 {
     hub->copyHubSnapshot (out);
-    if (isInternalStemMode())
+    const juce::SpinLock::ScopedLockType l (probeLock);
+    const int s = ownSlot();
+    if (isDemo())
     {
-        const juce::SpinLock::ScopedLockType l (probeLock);
-        out.pre  = latestStemPre;
-        out.post = latestStemPost;
-        for (int c = 0; c < 4; ++c)
+        for (int c = 0; c < kTracks; ++c)
         {
-            out.trimDb[(size_t) c]  = apvts.getRawParameterValue (stemTrimId (c))->load();
             out.faderDb[(size_t) c] = apvts.getRawParameterValue (stemFaderId (c))->load();
             out.slotOnline[(size_t) c] = true;
         }
+        if (demoRunning.load()) out.post = latest; else out.post[(size_t) s] = latest[(size_t) s];
     }
     else
     {
-        const int s = ownSlot();
-        const juce::SpinLock::ScopedLockType l (probeLock);
-        out.pre[(size_t) s]  = latestDawPre;
-        out.post[(size_t) s] = latestDawPost;
-        out.trimDb[(size_t) s]  = apvts.getRawParameterValue (pid::trim)->load();
+        out.post[(size_t) s] = latest[(size_t) s];
         out.faderDb[(size_t) s] = apvts.getRawParameterValue (pid::fader)->load();
         out.slotOnline[(size_t) s] = true;
     }
 }
 
-void MixBalanceProcessor::getStateInformation (juce::MemoryBlock& dest)
+//==============================================================================
+std::array<float, kTracks> BalanceProcessor::targetDelta() const
 {
-    HubSnapshot hs;
-    hub->copyHubSnapshot (hs);
-    for (int i = 0; i < 4; ++i)
-    {
-        uiState.setProperty ("trkName" + juce::String (i), hs.trackNames[(size_t) i], nullptr);
-        uiState.setProperty ("trkRole" + juce::String (i), hs.trackRoles[(size_t) i], nullptr);
-        uiState.setProperty ("trkOrd"  + juce::String (i), hs.stripOrder[(size_t) i], nullptr);
-    }
-
-    juce::ValueTree root ("MixBalanceLabState");
-    root.addChild (apvts.copyState(), -1, nullptr);
-    root.addChild (uiState.createCopy(), -1, nullptr);
-    if (auto xml = root.createXml())
-        copyXmlToBinary (*xml, dest);
+    const auto roles = hub->getRoles();
+    const auto& m = ms60::missionAt (challenge.mission);
+    const int gi = m.kind == ms60::Kind::Free ? juce::jlimit (0, 8, (int) apvts.getRawParameterValue (pid::genre)->load()) : juce::jlimit (0, 8, challenge.genre);
+    std::array<float, kTracks> t {};
+    for (int c = 0; c < kTracks; ++c) t[(size_t) c] = ms60::genres()[(size_t) gi].delta[(size_t) roles[(size_t) c]];
+    return t;
 }
 
-void MixBalanceProcessor::setStateInformation (const void* data, int size)
+std::array<float, kTracks> BalanceProcessor::measuredDelta (bool* valid) const
+{
+    HubSnapshot hs; copyDisplayState (hs);
+    const int ref = refTrack (hs.roles);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    std::array<float, kTracks> d; d.fill (nan);
+    bool ok = ref >= 0;
+    if (ref >= 0)
+    {
+        const double k = hs.post[(size_t) ref].lufsW;
+        for (int c = 0; c < kTracks; ++c)
+        {
+            if (hs.roles[(size_t) c] == ms60::ROff) continue;
+            ok = ok && hs.post[(size_t) c].validW && hs.post[(size_t) c].lufsW > -70.0;
+            if (hs.post[(size_t) c].lufsW > -150.0 && k > -150.0) d[(size_t) c] = (float) (hs.post[(size_t) c].lufsW - k);
+        }
+    }
+    if (valid != nullptr) *valid = ok;
+    return d;
+}
+
+jpk::lab::ScoreResult BalanceProcessor::currentScore() const
+{
+    const auto& m = ms60::missionAt (challenge.mission);
+    if (m.kind != ms60::Kind::Fader) return {};
+    bool ok = false;
+    const auto d = measuredDelta (&ok);
+    const auto t = targetDelta();
+    const auto roles = hub->getRoles();
+    const int ref = refTrack (roles);
+    // the display order decides the order of the items
+    const auto order = hub->getOrder();
+    std::vector<jpk::lab::Criterion> items;
+    for (int v = 0; v < kTracks; ++v)
+    {
+        const int c = order[(size_t) v], role = roles[(size_t) c], g = ms60::roleGroup (role);
+        if (c == ref || role == ms60::ROff || g < 0 || ! (m.scoreMask & (1 << g))) continue;
+        items.push_back ({ jpk::lab::Text { ms60::roleName (role, true), ms60::roleName (role, false) }, "dB",
+                           t[(size_t) c], std::isfinite (d[(size_t) c]) ? d[(size_t) c] : 0.0f, tolerance (g) });
+    }
+    return jpk::lab::ScoreResult::from (std::move (items), ok);
+}
+
+void BalanceProcessor::publishChallenge (bool resetFaders)
+{
+    const auto& m = ms60::missionAt (challenge.mission);
+    hints.reset(); revealed = false; hasJudged = false; judgedStale = false; judgePendingAt = 0.0; reference = false;
+    for (int i = 0; i < kTracks; ++i) hiddenDb[(size_t) i] = challenge.hidden[(size_t) i];
+    if (m.kind == ms60::Kind::Fader)
+    {
+        if (resetFaders) { hub->setRoles (ms60::defaultRoles()); hub->setOrder (ms60::defaultOrder()); }
+        if (m.demoOnly) setParamValue (pid::source, 1.0f);
+        variation = challenge.variation;
+        if (resetFaders)
+        {
+            const auto roles = ms60::defaultRoles();
+            std::array<float, kTracks> f {};
+            const auto& g = ms60::genres()[(size_t) juce::jlimit (0, 8, m.start)];
+            for (int i = 0; i < kTracks; ++i)
+            {
+                const int grp = ms60::roleGroup (roles[(size_t) i]);
+                f[(size_t) i] = (grp >= 0 && (m.startMask & (1 << grp))) ? g.delta[(size_t) roles[(size_t) i]] : 0.0f;
+            }
+            setAllFaders (f);
+        }
+    }
+    uiState.setProperty ("mission", challenge.mission, nullptr);
+    uiState.setProperty ("seed", (int) challenge.seed, nullptr);
+    meterReset = true;
+    lastToolChange = juce::Time::getMillisecondCounterHiRes();
+}
+
+void BalanceProcessor::setMission (int idx)
+{
+    challenge = ms60::makeChallenge (idx, (uint32_t) juce::Random::getSystemRandom().nextInt() | 1u);
+    publishChallenge (true);
+}
+
+void BalanceProcessor::newChallenge()
+{
+    uint32_t s;
+    do s = (uint32_t) juce::Random::getSystemRandom().nextInt() | 1u; while (s == challenge.seed);
+    challenge = ms60::makeChallenge (challenge.mission, s);
+    publishChallenge (true);
+}
+
+void BalanceProcessor::retry() { publishChallenge (true); }
+
+//==============================================================================
+void BalanceProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    const auto roles = hub->getRoles(), order = hub->getOrder();
+    for (int i = 0; i < kTracks; ++i)
+    {
+        uiState.setProperty ("role" + juce::String (i), roles[(size_t) i], nullptr);
+        uiState.setProperty ("ord" + juce::String (i), order[(size_t) i], nullptr);
+    }
+    juce::ValueTree root ("MSN060State");
+    root.addChild (apvts.copyState(), -1, nullptr);
+    root.addChild (uiState.createCopy(), -1, nullptr);
+    if (auto xml = root.createXml()) copyXmlToBinary (*xml, dest);
+}
+
+void BalanceProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
     {
@@ -552,18 +451,21 @@ void MixBalanceProcessor::setStateInformation (const void* data, int size)
         if (u.isValid())
         {
             uiState.copyPropertiesAndChildrenFrom (u, nullptr);
-            for (int i = 0; i < 4; ++i)
+            auto roles = ms60::defaultRoles(); auto order = ms60::defaultOrder();
+            for (int i = 0; i < kTracks; ++i)
             {
-                if (u.hasProperty ("trkName" + juce::String (i)))
-                    hub->setTrackName (i, u.getProperty ("trkName" + juce::String (i)).toString());
-                if (u.hasProperty ("trkRole" + juce::String (i)))
-                    hub->setTrackRole (i, (int) u.getProperty ("trkRole" + juce::String (i)));
+                roles[(size_t) i] = juce::jlimit (0, ms60::kNumRoles - 1, (int) u.getProperty ("role" + juce::String (i), roles[(size_t) i]));
+                order[(size_t) i] = juce::jlimit (0, kTracks - 1, (int) u.getProperty ("ord" + juce::String (i), order[(size_t) i]));
             }
+            std::array<bool, kTracks> seen {}; bool okOrder = true;
+            for (int v : order) { if (seen[(size_t) v]) okOrder = false; seen[(size_t) v] = true; }
+            hub->setRoles (roles); hub->setOrder (okOrder ? order : ms60::defaultOrder());
+            challenge = ms60::makeChallenge ((int) u.getProperty ("mission", 0), (uint32_t) (int) u.getProperty ("seed", 1));
+            publishChallenge (false);   // keep the saved faders, roles and order
         }
     }
-    // Per ui-guideline.md: NEVER restore Solo/Cut from session state (prevent bounce accidents!)
-    hub->clearSoloAndCut();
+    hub->clearSoloAndCut();   // Solo / Cut are never restored (no muted bounces)
 }
 
-juce::AudioProcessorEditor* MixBalanceProcessor::createEditor() { return new MixBalanceEditor (*this); }
-juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new MixBalanceProcessor(); }
+juce::AudioProcessorEditor* BalanceProcessor::createEditor() { return new BalanceEditor (*this); }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new BalanceProcessor(); }

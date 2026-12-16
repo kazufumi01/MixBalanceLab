@@ -1,68 +1,39 @@
 #pragma once
-#include <juce_gui_basics/juce_gui_basics.h>
+// Mix Study Note 060 Balance — UI in the Mix Study Note layout (same colours, panels and placement as 010 / 020 / 025 / 065):
+//   header / left: mission card + source + balance setup / centre: eight channel strips (role, order, fader, live meter,
+//   vs-reference scale) and A/B + snapshots / right: meters + result (330 px).
+//   Colour hue = kind of instrument; colour depth = volume group (A deep, B medium, C pale).
+#include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "ScalingEditor.h"
 
-namespace ctheme
+namespace ui
 {
-struct SkinPalette
-{
-    int id; // 1:Lab Dark, 2:4K Solid-State, 3:73 Class-A, 4:US Discrete
-    juce::Colour deskBg, stripBg, stripBorder, wellBg, scaleCol;
-    juce::Colour knobBody, knobCap, faderCap, faderLine, tapeBg, tapeInk;
-    bool hasWoodCheeks;
-    bool wingedKnob;
-    bool hasScrews;
-};
+const juce::Colour kBg      (0xff15171b);
+const juce::Colour kPanel   (0xff1d2026);
+const juce::Colour kLine    (0xff2c3038);
+const juce::Colour kText    (0xffe6e8ec);
+const juce::Colour kMuted   (0xff8b919c);
+const juce::Colour kAccent  (0xff5fd1c4);   // yours
+const juce::Colour kDirty   (0xffe5785a);   // problem
+const juce::Colour kClean   (0xff9aa3b5);   // reference / target
+const juce::Colour kWarn    (0xff6fa0ff);
+const juce::Colour kPass    (0xff7bd88f);
+const juce::Colour kGold    (0xffe8c15a);
+const juce::Colour kHint    (0xff9fd8ff);
+const juce::Colour kWell    (0xff121418);
+const juce::Colour kRed     (0xffef7a6e);
 
-inline SkinPalette paletteFor (int resolvedSkin)
-{
-    switch (resolvedSkin)
-    {
-        case 2: // 4K Solid-State (80s UK Solid-State Console)
-            return { 2,
-                     juce::Colour (0xff2b2f35), juce::Colour (0xff353a42), juce::Colour (0xff4a525d),
-                     juce::Colour (0xff191c20), juce::Colour (0xffe8eaed),
-                     juce::Colour (0xff8e939c), juce::Colour (0xffd64236),
-                     juce::Colour (0xffdce0e6), juce::Colour (0xff181a1d),
-                     juce::Colour (0xfff2efe6), juce::Colour (0xff1d1f22),
-                     false, false, true };
-        case 3: // 73 Class-A (70s UK Transformer Class-A Console)
-            return { 3,
-                     juce::Colour (0xff24303b), juce::Colour (0xff2d3c49), juce::Colour (0xff425566),
-                     juce::Colour (0xff151e26), juce::Colour (0xffefe3c6),
-                     juce::Colour (0xffb8302a), juce::Colour (0xffd4d8dc),
-                     juce::Colour (0xff262a2f), juce::Colour (0xffefe3c6),
-                     juce::Colour (0xffe9dec4), juce::Colour (0xff23201b),
-                     false, true, true };
-        case 4: // US Discrete (70s US Op-Amp Desk with Walnut Wood Cheeks)
-            return { 4,
-                     juce::Colour (0xff1b1e25), juce::Colour (0xff232730), juce::Colour (0xff383e4c),
-                     juce::Colour (0xff111319), juce::Colour (0xffe6e2d6),
-                     juce::Colour (0xff2874b2), juce::Colour (0xffdce2e8),
-                     juce::Colour (0xffebe4d4), juce::Colour (0xff22201c),
-                     juce::Colour (0xfff3ead3), juce::Colour (0xff242019),
-                     true, true, true };
-        default: // 1: Lab Reference Dark
-            return { 1,
-                     juce::Colour (0xff1a1b1f), juce::Colour (0xff212328), juce::Colour (0xff32353d),
-                     juce::Colour (0xff121316), juce::Colour (0xffe6e2d8),
-                     juce::Colour (0xff3b3f47), juce::Colour (0xffe8a33a),
-                     juce::Colour (0xffcfd3da), juce::Colour (0xff181a1d),
-                     juce::Colour (0xffe8e2d5), juce::Colour (0xff1e1c18),
-                     false, false, false };
-    }
-}
-
+constexpr float kTextScale = 1.20f;
+constexpr int kBrandW = 330;
 inline juce::Font uiFont (float s, bool bold = false)
 {
    #if JUCE_MAC
-    return juce::Font (juce::FontOptions ("Hiragino Sans", s, bold ? juce::Font::bold : juce::Font::plain));
+    return juce::Font (juce::FontOptions ("Hiragino Sans", s * kTextScale, bold ? juce::Font::bold : juce::Font::plain));
    #else
-    return juce::Font (juce::FontOptions (s, bold ? juce::Font::bold : juce::Font::plain));
+    return juce::Font (juce::FontOptions (s * kTextScale, bold ? juce::Font::bold : juce::Font::plain));
    #endif
 }
-
 inline juce::Font monoFont (float s, bool bold = false)
 {
    #if JUCE_MAC
@@ -72,189 +43,109 @@ inline juce::Font monoFont (float s, bool bold = false)
    #endif
 }
 
-class ConsoleLookAndFeel : public juce::LookAndFeel_V4
+// hue = kind of instrument (drums orange, bass violet, vocal teal, Inst 1 blue, Inst 2 green, Inst 3 pink)
+inline juce::Colour roleHue (int role)
+{
+    switch (role)
+    {
+        case ms60::RKick: case ms60::RSnare: case ms60::RHat: case ms60::RLoop: return juce::Colour (0xffe09a5f);
+        case ms60::RBass:  return juce::Colour (0xffa08cf0);
+        case ms60::RVocal: return juce::Colour (0xff5fd1c4);
+        case ms60::RInst1: return juce::Colour (0xff6fa0ff);
+        case ms60::RInst2: return juce::Colour (0xff7bd88f);
+        case ms60::RInst3: return juce::Colour (0xffe58fb4);
+        default:           return juce::Colour (0xff6b717c);
+    }
+}
+// depth = volume group: A full colour, B 70 %, C 45 % (mixed towards the panel)
+inline float groupDepth (int group) { return group == 0 ? 1.0f : (group == 1 ? 0.70f : (group == 2 ? 0.45f : 0.35f)); }
+inline juce::Colour roleColour (int role) { return kPanel.interpolatedWith (roleHue (role), groupDepth (ms60::roleGroup (role))); }
+}
+
+class LabLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
-    ConsoleLookAndFeel()
-    {
-        setColour (juce::TextButton::buttonColourId, juce::Colour (0xff202227));
-        setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe8a33a));
-        setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe6e2d8));
-        setColour (juce::TextButton::textColourOnId, juce::Colour (0xff181308));
-    }
-
-    void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
-    {
-        auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-        const bool on = b.getToggleState();
-        auto col = b.findColour (on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);
-        if (! on && (over || down)) col = col.brighter (0.14f);
-        g.setColour (col);
-        g.fillRoundedRectangle (r, 3.5f);
-        g.setColour (on ? juce::Colours::white.withAlpha (0.35f) : juce::Colour (0xff30333b));
-        g.drawRoundedRectangle (r, 3.5f, 1.0f);
-    }
-
-    juce::Font getTextButtonFont (juce::TextButton&, int h) override
-    {
-        return uiFont (juce::jmin (11.0f, h * 0.46f), true);
-    }
+    LabLookAndFeel();
+    void drawLinearSlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawComboBox (juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool, bool) override;
+    juce::Font getTextButtonFont (juce::TextButton& b, int) override { return ui::uiFont (b.getProperties().getWithDefault ("small", false) ? 9.5f : 11.0f, true); }
+    juce::Font getComboBoxFont (juce::ComboBox& c) override { return ui::uiFont (c.getProperties().getWithDefault ("small", false) ? 9.5f : 11.0f); }
+    juce::Font getPopupMenuFont() override { return ui::uiFont (11.5f); }
+    juce::Label* createSliderTextBox (juce::Slider&) override;
 };
-} // namespace ctheme
 
-class MixBalanceView : public juce::Component, private juce::Timer
+class BalanceView : public juce::Component, private juce::Timer
 {
 public:
-    static constexpr int kDeskW   = 720;
-    static constexpr int kDrawerW = 340;
-    static constexpr int kOpenW   = kDeskW + kDrawerW; // 1060
-    static constexpr int kBaseH   = 740;
+    explicit BalanceView (BalanceProcessor&);
+    ~BalanceView() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tickForSnapshot() { proc.pumpForSnapshot(); timerCallback(); }
 
     ZoomButton zoom;
     std::function<void (int, int)> onBaseSizeChanged;
-
-    explicit MixBalanceView (MixBalanceProcessor&);
-    ~MixBalanceView() override;
-
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
-    void mouseDown (const juce::MouseEvent&) override;
-    void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override;
-    void mouseDoubleClick (const juce::MouseEvent&) override;
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    bool keyPressed (const juce::KeyPress&) override;
-
-    void triggerJudgeInstantForTest(); // Used by test harness for deterministic snapshot rendering
+    static constexpr int kW = 1400, kH = 800;
 
 private:
+    static constexpr int NT = ms60::kTracks;
     void timerCallback() override;
-    void rebuildBackgroundCache();
-    void refreshButtons();
-
-    bool ja() const { return proc.uiState.getProperty ("lang", "ja").toString() == "ja"; }
+    void refreshTexts();
+    void refreshMissionBox();
+    bool ja() const { return proc.isJapanese(); }
     juce::String tr (const char* j, const char* e) const { return juce::String::fromUTF8 (ja() ? j : e); }
-    int viewMode() const { return juce::jlimit (0, 2, (int) proc.uiState.getProperty ("viewMode", 0)); }
-    bool drawerOpen() const { return (bool) proc.uiState.getProperty ("drawerOpen", true); }
-    bool blindMode() const { return (bool) proc.uiState.getProperty ("blind", false); }
-    int lessonIdx() const { return juce::jlimit (0, (int) mbl::lessons().size() - 1, (int) proc.uiState.getProperty ("lesson", 0)); }
-
+    const ms60::Mission& mission() const { return ms60::missionAt (proc.getMission()); }
     float param (const char* id) const { return proc.apvts.getRawParameterValue (id)->load(); }
-    void setParam (const char* id, float v);
-    int resolvedSkin() const;
+    int trackAt (int visualPos) const { return hs.order[(size_t) juce::jlimit (0, NT - 1, visualPos)]; }
+    bool targetVisible() const { return mission().kind == ms60::Kind::Free || mission().genre >= 0 || proc.revealed; }
+    bool targetShownFor (int track) const;
+    bool numbersVisible() const { return ! proc.isBlind() || proc.revealed || (proc.hasJudged && ! proc.judgedStale); }
+    void judge();
 
-    // Metric & Target helpers
-    double activeMetricValue (const ChannelMeterReading& m, int metricKind) const;
-    // Judge/display value: Peak / VU / RMS use the max of the last 3 s (silence between kick/snare hits must not count),
-    // LUFS-M keeps its own 2.5 s window value.
-    double heldMetric (const std::array<ChannelMeterReading, 4>& src, int ch, int metricKind) const;
-    void clearHold();
-    double targetForChannel (int ch, int stage, int metricKind, int genreIdx, double anchorRefVal) const;
-    double computeChannelError (int ch, double& outMeasured, double& outTarget) const;
+    void paintHeader (juce::Graphics&);
+    void paintCard (juce::Graphics&, juce::Rectangle<int>);
+    void paintStrip (juce::Graphics&, int visualPos, juce::Rectangle<int>);
+    void paintTools (juce::Graphics&, juce::Rectangle<int>);
+    void paintMeters (juce::Graphics&, juce::Rectangle<int>);
+    void paintResult (juce::Graphics&, juce::Rectangle<int>);
+    juce::String criteriaText() const;
+    juce::String movesText() const;
+    juce::String coachText (const jpk::lab::ScoreResult&) const;
+    const jpk::lab::ScoreResult& shownScore() const { return proc.isLiveScore() ? score : proc.judged; }
 
-    // Drawing helpers
-    static double faderDbToNorm (double db);
-    static double normToFaderDb (double norm);
+    BalanceProcessor& proc;
+    LabLookAndFeel lnf;
+    HubSnapshot hs;
+    std::array<float, NT> delta {};
+    bool deltaValid = false;
 
-    void drawMeterBridge (juce::Graphics&, const ctheme::SkinPalette&) const;
-    void drawTargetGateBridge (juce::Graphics&, const ctheme::SkinPalette&) const;
-    void drawAnchorDeltaBridge (juce::Graphics&, const ctheme::SkinPalette&) const;
-    void drawCrestMatrixBridge (juce::Graphics&, const ctheme::SkinPalette&) const;
-    void drawMasterBridgePod (juce::Graphics&, juce::Rectangle<int>, const ctheme::SkinPalette&) const;
-    void drawVUFace (juce::Graphics&, juce::Rectangle<float>, double vuDb, const juce::String& label, bool hidden) const;
+    juce::ComboBox missionBox, levelBox, sourceBox, slotBox, varBox;
+    juce::TextButton prevBtn, retryBtn, newBtn, nextBtn, revealBtn, langBtn, hintBtn, playBtn, judgeBtn, zeroBtn, refBtn, yourBtn, loopBtn, layoutBtn;
+    juce::ToggleButton liveBtn, matchBtn, blindBtn;
+    std::array<juce::Slider, NT> faders;
+    std::array<juce::ComboBox, NT> roleBoxes;
+    std::array<juce::TextButton, NT> leftBtns, rightBtns, soloBtns, cutBtns;
+    std::array<juce::TextButton, 3> saveBtns, recallBtns;
+    std::array<juce::TextButton, 9> genreBtns;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> aSource, aSlot;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aMatch;
 
-    void drawConsoleDynamic (juce::Graphics&, const ctheme::SkinPalette&) const;
-    void drawConsoleKnob (juce::Graphics&, juce::Point<float> c, float rad, float norm01, bool selected, const ctheme::SkinPalette&) const;
-    void drawConsoleFaderCap (juce::Graphics&, float cx, float topY, float travel, double faderDb,
-                              double targetDb, bool showTarget, double liveLufs, bool selected, const ctheme::SkinPalette&) const;
-    void drawRightDrawer (juce::Graphics&) const;
+    juce::Rectangle<int> headerArea, cardArea, stripsArea, toolsArea, meterArea, resultArea;
+    std::array<juce::Rectangle<int>, NT> stripAreas;
+    jpk::lab::ScoreResult score;
+    int lastMission = -1;
+    uint32_t lastSeed = 0;
+    std::array<float, NT> lastFader {};
+    std::array<int, NT> shownRoles { -1, -1, -1, -1, -1, -1, -1, -1 };
+    std::array<int, NT> shownOrder { -1, -1, -1, -1, -1, -1, -1, -1 };
 
-    void showConsoleMenu();
-    void showSlotMenu();
-    void showSnapSaveMenu();
-    void showTrackMenu (int visualCol, int slot);
-    void beginInlineRename (int visualCol, int slot);
-    void showLessonMenu();
-    void showPresetMenu();
-    void showStemVarMenu();
-    void autoTrimToActiveMetric();
-    void startJudgeHold();
-
-    int anchorChannelIndex() const;
-    juce::String stripDisplayName (int slot) const;
-
-    MixBalanceProcessor& proc;
-    ctheme::ConsoleLookAndFeel lnf;
-    juce::TooltipWindow tooltipWindow { this, 500 };
-
-    HubSnapshot hubSnap;
-    std::array<double, 4> dispPeak { -200, -200, -200, -200 };
-    std::array<double, 4> dispLufs { -200, -200, -200, -200 };
-
-    // Cached static background
-    juce::Image bgCache;
-    int cachedSkin = -1, cachedSlot = -1;
-    bool cachedDrawer = true, cachedJa = true;
-
-    // Channel geometry hitboxes (indexed by visual column 0..3)
-    std::array<juce::Rectangle<float>, 4> stripBounds, meterPodBounds, knobBounds, faderBounds;
-    std::array<juce::Rectangle<float>, 4> soloBounds, cutBounds, zeroBounds;
-    std::array<juce::Rectangle<float>, 4> tapeBounds, moveLeftBounds, moveRightBounds;
-    juce::Rectangle<int> masterBridgeBounds, masterStripBounds;
-
-    std::unique_ptr<juce::TextEditor> renameEditor;
-    int renameSlot = -1;
-
-    // Drag & Keyboard selection state
-    enum DragKind { DragNone = 0, DragTrim, DragFader };
-    DragKind dragKind = DragNone;
-    int dragCh = -1;
-    float dragStartVal = 0.0f;
-    int dragStartY = 0;
-    int selCh = 0;
-    bool selIsFader = false;
-    juce::uint32 lastRightClickMs = 0;
-
-    // Judge 5-second hold state (captures full phrase peaks for Kick/Snare/Vocal)
-    bool judging = false;
-    int judgeFrames = 0;
-    static constexpr int kJudgeTotalFrames = 150; // 5.0 s @ 30 Hz
-    std::array<double, 4> judgeAccum { 0, 0, 0, 0 };
-    std::array<double, 4> judgeMax { -200, -200, -200, -200 };
-
-    static constexpr int kHoldFrames = 150; // 5.0 s @ 30 Hz
-    std::array<std::array<float, kHoldFrames>, 4> holdPk {}, holdVu {}, holdRm {};
-    int holdPos = 0;
-    int lastStageSeen = -1;
-    bool hasJudgeResult = false;
-    bool judgePassed = false;
-    int judgeScore = 0;
-    double judgeMaxErr = 0.0;
-    std::array<double, 4> judgeErrors { 0, 0, 0, 0 };
-    bool blindRevealed = false;
-
-    // Header & Sub-bar Buttons
-    juce::TextButton viewBtn[3], consoleBtn, colorBtn, drawerBtn;
-    juce::TextButton metricBtn[4], genreBtn[9], resetBtn, langBtn;
-    // Master Pod & Master Strip Buttons
-    juce::TextButton slotBtn, stemBtn, varBtn, preTapBtn, postTapBtn, blindBtn;
-    juce::TextButton step1Btn, step2Btn, tolBtn[3], randBtn, autoTrimBtn, allZeroBtn, applyGenreBtn;
-    juce::TextButton snapBtn[3], saveSnapBtn, loudMatchBtn, judgeBtn;
-    // Right Drawer Lesson & Preset Buttons
-    juce::TextButton lessonMenuBtn, presetMenuBtn, prevLessonBtn, nextLessonBtn, applyLessonBtn;
-
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixBalanceView)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BalanceView)
 };
 
-class MixBalanceEditor : public ScalingEditor<MixBalanceView, MixBalanceProcessor>
+class BalanceEditor : public ScalingEditor<BalanceView, BalanceProcessor>
 {
 public:
-    explicit MixBalanceEditor (MixBalanceProcessor& p)
-        : ScalingEditor (p,
-                         (bool) p.uiState.getProperty ("drawerOpen", true) ? MixBalanceView::kOpenW : MixBalanceView::kDeskW,
-                         MixBalanceView::kBaseH,
-                         "mixbalancelab.zoom")
-    {
-    }
+    explicit BalanceEditor (BalanceProcessor& p) : ScalingEditor (p, BalanceView::kW, BalanceView::kH, "MSN060") {}
 };

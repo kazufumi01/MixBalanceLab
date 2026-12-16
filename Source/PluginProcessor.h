@@ -1,59 +1,84 @@
 #pragma once
+// Mix Study Note 060 Balance — processor (8 tracks).
+//   Demo: one instance plays the built-in tracks (each track plays the stem of its role) through eight faders
+//         (hidden recording levels for 1-1, a reference balance for the A/B) and meters each track after its fader.
+//   DAW:  one instance per track (track id 1..8); the shared hub lets any window move all the faders, change roles
+//         and reorder. While the Demo is stopped the DAW audio passes untouched and this track is still metered.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "MeterDSP.h"
-#include "ConsoleDSP.h"
-#include "StemSynth.h"
+#include "LabMission.h"
 #include "BalanceHub.h"
-#include "PresetsAndLessons.h"
+#include "Missions.h"
+#include "DemoBank.h"
 
 namespace pid
 {
-static const char* slot        = "slot";        // 0..3: Kick, Bass, Snare, Vocal (DAW 4-Track mode)
-static const char* trim        = "trim";        // Own slot Input Gain (-24..+24 dB, default 0.0)
-static const char* fader       = "fader";       // Own slot Main Fader (-48..+10 dB, default 0.0)
-static const char* stemMode    = "stemMode";    // false = DAW 4-Track (default), true = Internal 4-Stem
-static const char* stemTrim0   = "stemTrim0";
-static const char* stemTrim1   = "stemTrim1";
-static const char* stemTrim2   = "stemTrim2";
-static const char* stemTrim3   = "stemTrim3";
-static const char* stemFader0  = "stemFader0";
-static const char* stemFader1  = "stemFader1";
-static const char* stemFader2  = "stemFader2";
-static const char* stemFader3  = "stemFader3";
-static const char* metric      = "metric";      // 0:LUFS-M, 1:VU, 2:RMS, 3:Peak
-static const char* genre       = "genre";       // 0..8 (Flat..IndieRock)
-static const char* stage       = "stage";       // 0: Step 1 (Input Trim), 1: Step 2 (Main Fader)
-static const char* tolerance   = "tolerance";   // 0: +-1.5, 1: +-0.8, 2: +-0.3 dB
-static const char* consoleSkin = "consoleSkin"; // 0:Auto, 1:Lab, 2:4K, 3:73, 4:US
-static const char* consoleCol  = "consoleCol";  // false (default = bit-transparent), true = Console Color ON
-static const char* loudMatch   = "loudMatch";   // Auto Loudness Match ON/OFF
-static const char* vuRef       = "vuRef";       // 0:-18, 1:-14, 2:-20 dBFS
-static const char* stemVar     = "stemVar";     // 0..4: Internal 4-Stem pattern/timbre variation
-}
-
-inline const char* stemTrimId (int ch)
-{
-    static const char* ids[4] = { pid::stemTrim0, pid::stemTrim1, pid::stemTrim2, pid::stemTrim3 };
-    return ids[juce::jlimit (0, 3, ch)];
+static const char* source     = "source";     // 0: DAW tracks, 1: Demo (default)
+static const char* slot       = "slot";       // DAW: which track this instance is (0..7)
+static const char* fader      = "fader";      // DAW: this track's fader (dB)
+static const char* stemFader0 = "stemFader0";
+static const char* stemFader1 = "stemFader1";
+static const char* stemFader2 = "stemFader2";
+static const char* stemFader3 = "stemFader3";
+static const char* stemFader4 = "stemFader4";
+static const char* stemFader5 = "stemFader5";
+static const char* stemFader6 = "stemFader6";
+static const char* stemFader7 = "stemFader7";
+static const char* genre      = "genre";      // free practice: last genre put on the faders
+static const char* loudMatch  = "loudMatch";  // loudness-matched A/B (output only; meters read before it)
 }
 
 inline const char* stemFaderId (int ch)
 {
-    static const char* ids[4] = { pid::stemFader0, pid::stemFader1, pid::stemFader2, pid::stemFader3 };
-    return ids[juce::jlimit (0, 3, ch)];
+    static const char* ids[ms60::kTracks] = { pid::stemFader0, pid::stemFader1, pid::stemFader2, pid::stemFader3,
+                                              pid::stemFader4, pid::stemFader5, pid::stemFader6, pid::stemFader7 };
+    return ids[juce::jlimit (0, ms60::kTracks - 1, ch)];
 }
 
-inline double vuRefDbFromChoice (int c)
-{
-    static const double v[3] = { -18.0, -14.0, -20.0 };
-    return v[juce::jlimit (0, 2, c)];
-}
+constexpr float kFaderMin = -24.0f, kFaderMax = 12.0f;
 
-class MixBalanceProcessor : public juce::AudioProcessor, private juce::Timer
+/** Loudness over a sliding window of 100 ms blocks (K-weighted mean energy, stereo sum, as LUFS).
+    Window = one Demo loop (so the arrangement can't move the reading), or 3 s for DAW tracks.
+    Silent blocks are skipped for DAW tracks; in the Demo they are part of the material. */
+class WindowLoudness
 {
 public:
-    MixBalanceProcessor();
-    ~MixBalanceProcessor() override;
+    static constexpr int kMaxBlocks = 64;
+    void prepare (double fs) { for (auto& k : kw) k.prepare (fs); blockLen = std::max (1, (int) std::round (fs * 0.1)); reset(); }
+    void reset() { for (auto& k : kw) k.reset(); filled = pos = count = 0; acc = raw = 0; ring.fill (0); aL = -200.0f; aValid = false; }
+    void setWindow (int blocks) { blocks = juce::jlimit (10, kMaxBlocks, blocks); if (blocks != window) { window = blocks; reset(); } }
+    int getWindow() const { return window; }
+    inline void process (float l, float r, bool countSilence)
+    {
+        const double a = kw[0].process (l), b = kw[1].process (r);
+        acc += a * a + b * b; raw += (double) l * l + (double) r * r;
+        if (++count >= blockLen)
+        {
+            if (countSilence || raw / count > 1.0e-9)
+            {
+                ring[(size_t) pos] = acc / count; pos = (pos + 1) % window; filled = std::min (window, filled + 1);
+                double e = 0; for (int i = 0; i < filled; ++i) e += ring[(size_t) i];
+                aL = (float) meter::ldb (e / filled); aValid = filled >= window;
+            }
+            acc = raw = 0; count = 0;
+        }
+    }
+    float lufs() const { return aL.load(); }
+    bool valid() const { return aValid.load(); }
+
+private:
+    meter::KWeighting kw[2];
+    std::array<double, kMaxBlocks> ring {};
+    int window = 30, filled = 0, pos = 0, count = 0, blockLen = 4800;
+    double acc = 0, raw = 0;
+    std::atomic<float> aL { -200.0f }; std::atomic<bool> aValid { false };
+};
+
+class BalanceProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    BalanceProcessor();
+    ~BalanceProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -63,7 +88,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "Mix Balance Lab"; }
+    const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -75,59 +100,106 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    // Unified getters/setters that transparently handle both Internal 4-Stem mode and DAW 4-Track mode
-    bool isInternalStemMode() const { return apvts.getRawParameterValue (pid::stemMode)->load() > 0.5f; }
-    int ownSlot() const { return juce::jlimit (0, 3, (int) apvts.getRawParameterValue (pid::slot)->load()); }
-
-    float getChannelTrimDb (int ch) const;
-    float getChannelFaderDb (int ch) const;
-    void setChannelTrimDb (int ch, float db);
-    void setChannelFaderDb (int ch, float db);
-    void beginChannelGesture (int ch, bool isFader);
-    void endChannelGesture (int ch, bool isFader);
-
-    void resetAllFadersToZero();
-    void applyGenreFaders (int genreIdx);
-    void randomizeInputChallenge();
-    void requestMeterReset() { audioResetRequested = true; }
-
-    void saveCurrentToSnapshot (int snapIdx);
-    void recallSnapshotSlot (int snapIdx);
-
-    void copyDisplayState (HubSnapshot& out) const;
-    double getRawChallengeOffsetDb (int ch) const { return stemRawOffsetDb[(size_t) juce::jlimit (0, 3, ch)].load(); }
-
     juce::AudioProcessorValueTreeState apvts;
     juce::ValueTree uiState { "UI" };
     juce::SharedResourcePointer<BalanceHub> hub;
+
+    // tracks: Demo = the eight stem faders; DAW = own track via apvts, the others via the hub
+    bool isDemo() const { return apvts.getRawParameterValue (pid::source)->load() > 0.5f; }
+    int ownSlot() const { return juce::jlimit (0, ms60::kTracks - 1, (int) apvts.getRawParameterValue (pid::slot)->load()); }
+    bool isDemoRunning() const { return demoRunning.load(); }
+    float getChannelFaderDb (int ch) const;
+    void setChannelFaderDb (int ch, float db);
+    void beginChannelGesture (int ch);
+    void endChannelGesture (int ch);
+    void setAllFaders (const std::array<float, ms60::kTracks>& db);
+    void applyGenreFaders (int genreIdx);
+    void saveSnapshot (int idx);
+    void recallSnapshot (int idx);
+    void copyDisplayState (HubSnapshot& out) const;
+    void pumpForSnapshot() { timerCallback(); }
+
+    // roles and order (shared by the hub)
+    std::array<int, ms60::kTracks> getRoles() const { return hub->getRoles(); }
+    void setRole (int track, int role) { hub->setRole (track, role); meterReset = true; lastToolChange = juce::Time::getMillisecondCounterHiRes(); }
+    void moveStrip (int visualPos, int delta) { hub->moveOrder (visualPos, delta); }
+    void resetLayout() { hub->setRoles (ms60::defaultRoles()); hub->setOrder (ms60::defaultOrder()); meterReset = true; lastToolChange = juce::Time::getMillisecondCounterHiRes(); }
+    bool isDrumLoop() const { for (int r : hub->getRoles()) if (r == ms60::RLoop) return true; return false; }
+    void setDrumLoop (bool on);
+    /** The track every other one is measured against: the first Kick, else the first Drum Loop (-1 if none). */
+    static int refTrack (const std::array<int, ms60::kTracks>& roles);
+
+    // missions (message thread). A new mission or problem puts the faders, roles and order at the mission's start.
+    int getMission() const { return challenge.mission; }
+    void setMission (int idx);
+    void newChallenge();
+    void retry();
+    const ms60::Challenge& getChallenge() const { return challenge; }
+    /** The balance the mission asks for: dB vs the reference per track (by its role). */
+    std::array<float, ms60::kTracks> targetDelta() const;
+    /** Each track's loudness minus the reference's, over the scoring window (NaN where not measured). */
+    std::array<float, ms60::kTracks> measuredDelta (bool* valid = nullptr) const;
+    jpk::lab::ScoreResult currentScore() const;
+    /** Tolerance per track at the current level: the mission's advanced value × 1.5 / 1.25 / 1.0; groups B and C ×1.5. */
+    float tolerance (int group = 0) const
+    {
+        return ms60::missionAt (challenge.mission).tolerance * jpk::lab::toleranceScale (getLevel(), 1.5f, 1.25f) * (group >= 1 ? 1.5f : 1.0f);
+    }
+    double scoreWindowSec() const { return 0.1 * windowBlocks(); }
+    jpk::lab::Progress& getProgress() { return progress; }
+    jpk::lab::HintLadder hints;
+    bool revealed = false;
+
+    bool isLiveScore() const { return (bool) uiState.getProperty ("liveScore", false); }
+    void setLiveScore (bool b) { uiState.setProperty ("liveScore", b, nullptr); }
+    bool isBlind() const { return (bool) uiState.getProperty ("blind", false); }
+    void setBlind (bool b) { uiState.setProperty ("blind", b, nullptr); }
+    jpk::lab::ScoreResult judged;
+    bool hasJudged = false, judgedStale = false;
+    double judgePendingAt = 0.0, lastToolChange = 0.0;
+
+    // A/B: hear the reference balance (the mission's target, or the chosen genre in free practice)
+    bool isReference() const { return reference.load(); }
+    void setReference (bool b) { reference = b; }
+
+    // Demo transport: starts stopped; when stopped the DAW input passes
+    bool isPlaying() const { return playing.load(); }
+    void setPlaying (bool p) { if (p && ! playing.load()) restartSource = true; playing = p; }
+    int getVariation() const { return variation.load(); }
+    void setVariation (int v) { variation = juce::jlimit (0, StemSynth::kNumVariations - 1, v); meterReset = true; }
+
+    bool isJapanese() const { return (bool) uiState.getProperty ("ja", true); }
+    void setJapanese (bool ja) { uiState.setProperty ("ja", ja, nullptr); }
+    int getLevel() const { return jpk::lab::clampLevel ((int) uiState.getProperty ("level", 0)); }
+    void setLevel (int l) { uiState.setProperty ("level", jpk::lab::clampLevel (l), nullptr); }
 
 private:
     void timerCallback() override;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void setParamValue (const char* id, float plainVal);
+    void publishChallenge (bool resetFaders = true);
+    void updateRefDb();
+    int windowBlocks() const;
 
+    static constexpr int N8 = ms60::kTracks;
     double sr = 48000.0;
-    StemSynth stemSynth;
-    bool lastStemMode = false;
+    DemoBank demo;
+    ms60::Challenge challenge;
+    std::array<std::atomic<float>, N8> hiddenDb, refDb;
+    std::atomic<bool> reference { false }, playing { false }, restartSource { false }, meterReset { false }, demoRunning { false };
+    std::atomic<int> variation { 0 };
+    bool lastDemo = true, lastRun = false;
+    float fade = 0.0f;
 
-    // Raw uncalibrated recording offsets for Internal 4-Stem drill (so 0 dB Trim needs real leveling!)
-    std::array<std::atomic<float>, 4> stemRawOffsetDb;
-    juce::Random challengeRng;
+    std::array<juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>, N8> smoothFader, smoothHidden, smoothRef;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothMatch, smoothRefMatch, smoothAB;
 
-    // Per-channel smoothed gains (used in Internal 4-Stem mode; index 0 used for DAW single-channel mode)
-    std::array<juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>, 4> smoothTrim, smoothFader;
-    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smoothLoudMatch;
-
-    // Console Color per channel
-    std::array<console_dsp::ConsoleChannelColor, 4> consoleColorDsp;
-
-    // Pre-Fader & Post-Fader Meter Probes (4 channels for Internal 4-Stem; index 0 for DAW mode)
-    std::array<meter::ChannelProbe, 4> preProbes, postProbes;
+    std::array<meter::ChannelProbe, N8> probes;
+    std::array<WindowLoudness, N8> win;
     mutable juce::SpinLock probeLock;
-    std::array<ChannelMeterReading, 4> latestStemPre, latestStemPost;
-    ChannelMeterReading latestDawPre, latestDawPost;
+    std::array<ChannelMeterReading, N8> latest;
 
-    std::atomic<bool> audioResetRequested { false };
+    jpk::lab::Progress progress { uiState, "MSN060" };
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixBalanceProcessor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BalanceProcessor)
 };

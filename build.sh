@@ -24,5 +24,5 @@ cmake -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
 if [ "$1" != "--no-copy" ]; then
   killall -9 AudioComponentRegistrar 2>/dev/null || true
-  auval -v aufx Mbl1 Jpkl | tail -5
+  auval -v aufx Ms60 Jpkl | tail -5
 fi

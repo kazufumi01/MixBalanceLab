@@ -18,5 +18,4 @@ cmake -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
   -DJUCE_PATH=$HOME/Documents/jpkplugins/JUCE \
   -DPLUG=$(cd .. && pwd)
 cmake --build build --config Release -j$(sysctl -n hw.ncpu)
-./build/DspTest_artefacts/Release/DspTest | tee shots/dsp.txt
 ./build/ShotTest_artefacts/Release/ShotTest shots
