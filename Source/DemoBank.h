@@ -7,6 +7,7 @@
 #include "StemSynth.h"
 #include "MeterDSP.h"
 #include "Roles.h"
+#include "DemoLevel.h"
 #include <cmath>
 #include <vector>
 
@@ -43,10 +44,29 @@ public:
             }
             for (int e = 0; e < 5; ++e) calibrate (ex[(size_t) v][(size_t) e], len);
         }
+        // Output level of the Demo mix (2026-12-17): the eight default tracks at 0 dB faders sit at average -18 dBFS at most and
+        // peak -6 dBFS at most (jpk-lab-core DemoLevel.h). The stems themselves stay at -16 LUFS: Flat = equal loudness.
+        for (int v = 0; v < kVar; ++v)
+        {
+            setVariation (v); resetPosition();
+            jpk::lab::demolevel::Meter mt (fs);
+            for (int i = 0; i < lens[(size_t) v]; ++i)
+            {
+                float l[ms60::kNumRoles], r[ms60::kNumRoles], sl = 0, sr = 0;
+                getFrame (i, l, r);
+                for (int ro : { (int) ms60::RKick, (int) ms60::RSnare, (int) ms60::RHat, (int) ms60::RBass, (int) ms60::RVocal, (int) ms60::RInst1, (int) ms60::RInst2, (int) ms60::RInst3 })
+                { sl += l[ro]; sr += r[ro]; }
+                mt.push (sl, sr);
+            }
+            outGains[(size_t) v] = mt.gain();
+        }
         synth.setVariation (0);
         synth.resetPosition();
         pos = 0; curVar = 0;
     }
+
+    /** Gain of the summed Demo output for the current pattern (replaces the fixed 0.25 = -12 dB). */
+    float outGain() const { return outGains[(size_t) curVar]; }
 
     void setVariation (int v) { curVar = juce::jlimit (0, kVar - 1, v); synth.setVariation (curVar); }
     void resetPosition() { pos = 0; synth.resetPosition(); }
@@ -69,6 +89,7 @@ public:
     }
 
 private:
+    std::array<float, kVar> outGains { 0.25f, 0.25f, 0.25f, 0.25f, 0.25f };
     double fs = 48000.0;
     StemSynth synth;
     std::array<int, kVar> lens {};

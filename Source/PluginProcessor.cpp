@@ -148,6 +148,7 @@ void BalanceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         smoothRefMatch.setTargetValue (loud && sumR > 1e-9 ? (float) std::pow (10.0, juce::jlimit (-9.0, 9.0, -10.0 * std::log10 (sumR / nAct)) / 20.0) : 1.0f);
         smoothAB.setTargetValue (reference.load() ? 1.0f : 0.0f);
         const float fadeStep = 1.0f / (float) (0.02 * sr);
+        const float demoOut = demo.outGain();
 
         for (int i = 0; i < N; ++i)
         {
@@ -164,9 +165,9 @@ void BalanceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 win[(size_t) s].process (yl, yr, true);
                 if (aud[(size_t) s]) { uL += yl; uR += yr; rL += fl[role] * gr; rR += fr[role] * gr; }
             }
-            // −12 dB summing headroom: eight tracks at −16 LUFS sum to about −19 LUFS
-            const float oL = 0.25f * ((1.0f - ab) * uL * gm + ab * rL * grm);
-            const float oR = 0.25f * ((1.0f - ab) * uR * gm + ab * rR * grm);
+            // Demo output level (DemoBank::outGain): eight tracks at 0 dB faders = average -18 dBFS at most, peak -6 dBFS at most
+            const float oL = demoOut * ((1.0f - ab) * uL * gm + ab * rL * grm);
+            const float oR = demoOut * ((1.0f - ab) * uR * gm + ab * rR * grm);
             fade = play ? std::min (1.0f, fade + fadeStep) : std::max (0.0f, fade - fadeStep);
             const float inL = L[i], inR = R != nullptr ? R[i] : inL;
             L[i] = inL * (1.0f - fade) + oL * fade;
