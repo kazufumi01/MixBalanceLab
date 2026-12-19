@@ -1,9 +1,12 @@
+- 2026-12-19 追記（Claude）：仕様ズレ二巡目。v0.3.4（+0.0.1 済）。MISSION を番号付き手順リスト（目標＋手順＋JUDGE）に。FIRST MOVE 欄は手順に統合。11px 未満解消。状態：ビルド（Mac ネイティブ）・auval 合格・導入済み・ShotTest fails=0。共通部品は jpk-lab-core 0.1.19（JpkFlat.h: StepList / splitSteps / boldTerms、ArcKnob::setDialSize）。コミット・push 未実施。スクショ: ~/Developer/_design/out/msn*_final2_*.png。Windows 未確認。
 # HANDOFF — 作業の現在地（Mix Balance Lab）
 
 <!-- 受け取るAIはまずこのファイルと SPEC.md / DECISIONS.md を読むこと。
      作業を終えるAIは、下の「現在地」を更新してから離れること。 -->
 
 ## 現在地（手動/AI更新欄）
+- 2026-12-18 追記（Claude：0.3.3・ローカルのみ）：Flat Instrument デザインへ全面刷新（DSP・パラメータID は変更なし。+0.0.1 済）。3カラム化（左ミッション/SOURCE、中央 8 ストリップ＋A/B・スナップショット・ジャンル、右 READOUT 表＋JUDGE）。SOURCE（DEMO/TRACK＋AUTO）追加。
+- ビルド・確認（0.3.3）：build.sh（universal）成功、auval 合格、test/run.sh（ShotTest）fails=0（My Mix 検査含む）。 DAW 実機（AUTO 動作）・Windows は未確認。コミット・push は未実施（ユーザー確認待ち）。
 - 2026-12-18 追記（Claude：v0.3.2）：Mac（Intel）へ導入済み・auval 合格。DAW 実機での聴き比べ・Windows は未確認、push 未承認。
 - 2026-12-18 追記（Claude：v0.3.2・mymix・ローカルコミットのみ）：Demo 出力を平均 −18／ピーク −6 dBFS 以内に（DemoBank::outGain、core DemoLevel.h）。test/run.sh fails=0。実測：8 トラック Flat 合計 ピーク −6.0／RMS −22.6。auval・DAW 実機・インストールは未実施、push 未承認。
 - 2026-12-16 追記（Claude・ユーザー申告）：DAW 実機確認済み（「自分の曲」モード含む）。Windows は実機未検証のまま公開（README・リリース本文・サイトに未検証と明記済み）。下の「DAW 実機は未確認」等の記述は古い。
