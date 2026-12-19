@@ -176,6 +176,10 @@ public:
     int getVariation() const { return variation.load(); }
     void setVariation (int v) { variation = juce::jlimit (0, StemSynth::kNumVariations - 1, v); meterReset = true; }
 
+    // SOURCE / AUTO (flat UI): AUTO = when the DAW starts playing in Lessons, the Demo stops and the source becomes TRACK (DAW tracks)
+    bool isAutoSource() const { return autoSrc.load(); }
+    void setAutoSource (bool a) { autoSrc = a; uiState.setProperty ("autoSrc", a, nullptr); }
+    bool isHostPlaying() const { return hostPlaying.load(); }
     bool isJapanese() const { return (bool) uiState.getProperty ("ja", true); }
     void setJapanese (bool ja) { uiState.setProperty ("ja", ja, nullptr); }
     int getLevel() const { return jpk::lab::clampLevel ((int) uiState.getProperty ("level", 0)); }
@@ -199,6 +203,7 @@ private:
     std::array<std::atomic<float>, N8> hiddenDb, refDb;
     std::atomic<bool> reference { false }, playing { false }, restartSource { false }, meterReset { false }, demoRunning { false };
     std::atomic<int> variation { 0 };
+    std::atomic<bool> autoSrc { true }, hostPlaying { false }, hostWasPlaying { false }, autoSwitchPending { false };
     std::atomic<int> modeA { (int) jpk::lab::Mode::MyMix };
     bool lastDemo = true, lastRun = false;
     float fade = 0.0f;

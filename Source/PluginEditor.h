@@ -1,49 +1,15 @@
+// Copyright (c) Johan Plus Kei, Kazufumi Nishida
 #pragma once
-// Mix Study Note 060 Balance — UI in the Mix Study Note layout (same colours, panels and placement as 010 / 020 / 025 / 065):
-//   header / left: mission card + source + balance setup / centre: eight channel strips (role, order, fader, live meter,
-//   vs-reference scale) and A/B + snapshots / right: meters + result (330 px).
-//   Colour hue = kind of instrument; colour depth = volume group (A deep, B medium, C pale).
+// Mix Study Note 060 Balance — UI in the JPK "Flat Instrument" design (jpk-lab-core JpkFlat.h / JpkTokens.h, spec ~/Developer/_design/jpk-component-spec-v1.md).
+//   top bar | left: mission / source / listen | centre: eight channel strips + A/B, snapshots, genres | right: READOUT (per-track table), JUDGE.
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "JpkFlat.h"
 #include "ScalingEditor.h"
 
 namespace ui
 {
-const juce::Colour kBg      (0xff15171b);
-const juce::Colour kPanel   (0xff1d2026);
-const juce::Colour kLine    (0xff2c3038);
-const juce::Colour kText    (0xffe6e8ec);
-const juce::Colour kMuted   (0xff8b919c);
-const juce::Colour kAccent  (0xff5fd1c4);   // yours
-const juce::Colour kDirty   (0xffe5785a);   // problem
-const juce::Colour kClean   (0xff9aa3b5);   // reference / target
-const juce::Colour kWarn    (0xff6fa0ff);
-const juce::Colour kPass    (0xff7bd88f);
-const juce::Colour kGold    (0xffe8c15a);
-const juce::Colour kHint    (0xff9fd8ff);
-const juce::Colour kWell    (0xff121418);
-const juce::Colour kRed     (0xffef7a6e);
-
-constexpr float kTextScale = 1.20f;
-constexpr int kBrandW = 330;
-inline juce::Font uiFont (float s, bool bold = false)
-{
-   #if JUCE_MAC
-    return juce::Font (juce::FontOptions ("Hiragino Sans", s * kTextScale, bold ? juce::Font::bold : juce::Font::plain));
-   #else
-    return juce::Font (juce::FontOptions (s * kTextScale, bold ? juce::Font::bold : juce::Font::plain));
-   #endif
-}
-inline juce::Font monoFont (float s, bool bold = false)
-{
-   #if JUCE_MAC
-    return juce::Font (juce::FontOptions ("Menlo", s, bold ? juce::Font::bold : juce::Font::plain));
-   #else
-    return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), s, bold ? juce::Font::bold : juce::Font::plain));
-   #endif
-}
-
-// hue = kind of instrument (drums orange, bass violet, vocal teal, Inst 1 blue, Inst 2 green, Inst 3 pink)
+// hue = kind of instrument, shown only as a thin rule on top of a strip (colour depth = volume group A/B/C)
 inline juce::Colour roleHue (int role)
 {
     switch (role)
@@ -57,22 +23,20 @@ inline juce::Colour roleHue (int role)
         default:           return juce::Colour (0xff6b717c);
     }
 }
-// depth = volume group: A full colour, B 70 %, C 45 % (mixed towards the panel)
 inline float groupDepth (int group) { return group == 0 ? 1.0f : (group == 1 ? 0.70f : (group == 2 ? 0.45f : 0.35f)); }
-inline juce::Colour roleColour (int role) { return kPanel.interpolatedWith (roleHue (role), groupDepth (ms60::roleGroup (role))); }
 }
 
-class LabLookAndFeel final : public juce::LookAndFeel_V4
+// flat console fader (only used on the eight faders)
+class FaderLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
-    LabLookAndFeel();
+    FaderLookAndFeel()
+    {
+        setColour (juce::Slider::textBoxTextColourId, jpk::flat::col::text);
+        setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        setColour (juce::Slider::textBoxBackgroundColourId, jpk::flat::col::ring);
+    }
     void drawLinearSlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider::SliderStyle, juce::Slider&) override;
-    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
-    void drawComboBox (juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
-    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool, bool) override;
-    juce::Font getTextButtonFont (juce::TextButton& b, int) override { return ui::uiFont (b.getProperties().getWithDefault ("small", false) ? 9.5f : 11.0f, true); }
-    juce::Font getComboBoxFont (juce::ComboBox& c) override { return ui::uiFont (c.getProperties().getWithDefault ("small", false) ? 9.5f : 11.0f); }
-    juce::Font getPopupMenuFont() override { return ui::uiFont (11.5f); }
     juce::Label* createSliderTextBox (juce::Slider&) override;
 };
 
@@ -84,16 +48,18 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void tickForSnapshot() { proc.pumpForSnapshot(); timerCallback(); }
+    void previewHelp (int i) { juce::Component* t[] { &stopBtn, &judgeBtn, &refBtn, &demoBtn }; help.previewFor (*t[juce::jlimit (0, 3, i)]); }
 
     ZoomButton zoom;
     std::function<void (int, int)> onBaseSizeChanged;
-    static constexpr int kW = 1400, kH = 800;
+    static constexpr int kW = 1640, kH = 920;
 
 private:
     static constexpr int NT = ms60::kTracks;
+    using FB = jpk::flat::FlatButton;
     void timerCallback() override;
     void refreshTexts();
-    void refreshMissionBox();
+    void refreshPicker();
     bool ja() const { return proc.isJapanese(); }
     juce::String tr (const char* j, const char* e) const { return juce::String::fromUTF8 (ja() ? j : e); }
     const ms60::Mission& mission() const { return ms60::missionAt (proc.getMission()); }
@@ -102,42 +68,57 @@ private:
     bool targetVisible() const { return mission().kind == ms60::Kind::Free || mission().genre >= 0 || proc.revealed; }
     bool targetShownFor (int track) const;
     bool numbersVisible() const { return ! proc.isBlind() || proc.revealed || (proc.hasJudged && ! proc.judgedStale); }
+    void setSource (int s);
     void judge();
-    void paintMyMixCard (juce::Graphics&, juce::Rectangle<int>);
-    void paintGuide (juce::Graphics&, juce::Rectangle<int>);
-
-    void paintHeader (juce::Graphics&);
-    void paintCard (juce::Graphics&, juce::Rectangle<int>);
+    void setupHelp();
+    void paintLeftLesson (juce::Graphics&);
+    void paintLeftMyMix (juce::Graphics&);
+    void paintGuide (juce::Graphics&);
     void paintStrip (juce::Graphics&, int visualPos, juce::Rectangle<int>);
-    void paintTools (juce::Graphics&, juce::Rectangle<int>);
-    void paintMeters (juce::Graphics&, juce::Rectangle<int>);
-    void paintResult (juce::Graphics&, juce::Rectangle<int>);
+    void paintTools (juce::Graphics&);
+    void paintReadout (juce::Graphics&);
+    void paintJudge (juce::Graphics&);
     juce::String criteriaText() const;
     juce::String movesText() const;
     juce::String coachText (const jpk::lab::ScoreResult&) const;
     const jpk::lab::ScoreResult& shownScore() const { return proc.isLiveScore() ? score : proc.judged; }
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
 
     BalanceProcessor& proc;
-    LabLookAndFeel lnf;
+    jpk::flat::FlatLookAndFeel lnf;   // before the child components so it outlives them
+    FaderLookAndFeel faderLnf;
     HubSnapshot hs;
     std::array<float, NT> delta {};
     bool deltaValid = false;
 
-    juce::ComboBox missionBox, levelBox, sourceBox, slotBox, varBox;
-    juce::TextButton modeMyBtn, modeLessonBtn;   // header: My Mix | Lessons
-    std::vector<jpk::lab::GuideItem> guide;
-    int lastMode = -1, guideTick = 0;
-    juce::TextButton prevBtn, retryBtn, newBtn, nextBtn, revealBtn, langBtn, hintBtn, playBtn, judgeBtn, zeroBtn, refBtn, yourBtn, loopBtn, layoutBtn;
-    juce::ToggleButton liveBtn, matchBtn, blindBtn;
+    juce::ComboBox slotBox;   // hidden: carries the "slot" parameter attachment
+    jpk::flat::LessonPicker picker;
+    FB modeMyBtn { "MY MIX", FB::Skin::Bar }, modeLessonBtn { "LESSON", FB::Skin::Bar };
+    FB prevBtn { "", FB::Skin::Bar }, nextBtn { "", FB::Skin::Bar }, retryBtn { "RETRY", FB::Skin::Bar }, newBtn { "NEW PROBLEM", FB::Skin::Bar }, langBtn { "EN", FB::Skin::Bar }, helpBtn { "HELP", FB::Skin::Bar };
+    FB levelBtn[3] { { "BEG", FB::Skin::Bar }, { "INT", FB::Skin::Bar }, { "ADV", FB::Skin::Bar } };
+    FB stopBtn { "", FB::Skin::Hot }, demoBtn { "DEMO", FB::Skin::Hot }, trackBtn { "TRACK" }, songBtn { "" };
+    FB matchBtn { "LEVEL MATCH" }, blindBtn { "HIDE NUMBERS" }, hintBtn { "HINT" };
+    FB judgeBtn { "JUDGE" }, revealBtn { "ANSWER", FB::Skin::Outline }, liveBtn { "LIVE SCORE" };
+    FB refBtn { "A  REFERENCE" }, yourBtn { "B  YOURS" }, loopBtn { "DRUMS AS ONE LOOP" }, layoutBtn { "RESET ROLES" }, zeroBtn { "ALL FADERS 0 dB" };
+    std::array<FB, 3> saveBtns { FB ("A"), FB ("B"), FB ("C") }, recallBtns { FB ("A"), FB ("B"), FB ("C") };
+    std::array<FB, 9> genreBtns;
     std::array<juce::Slider, NT> faders;
-    std::array<juce::ComboBox, NT> roleBoxes;
-    std::array<juce::TextButton, NT> leftBtns, rightBtns, soloBtns, cutBtns;
-    std::array<juce::TextButton, 3> saveBtns, recallBtns;
-    std::array<juce::TextButton, 9> genreBtns;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> aSource, aSlot;
+    std::array<FB, NT> roleBtns, leftBtns, rightBtns, soloBtns, cutBtns;
+    jpk::flat::CreditLabel credit;
+    jpk::flat::HelpBubble help;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> aSlot;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aMatch;
 
-    juce::Rectangle<int> headerArea, cardArea, stripsArea, toolsArea, meterArea, resultArea;
+    bool helpOn = true;
+    std::vector<std::pair<juce::Rectangle<int>, juce::String>> helpCells;
+    std::vector<jpk::lab::GuideItem> guide;
+    int lastMode = -1, guideTick = 0;
+    int sepX[4] {};
+    juce::Rectangle<int> barArea, cardArea, stripsArea, toolsArea, readoutArea, judgeArea;
+    juce::Rectangle<int> codeR, titleR, missionLabelR, goalR, critR, howLabelR, howR, sourceLabelR, autoR, listenLabelR, hintTextR, progLabelR, progBarR, slotLabelR, noteR;
+    jpk::flat::StepList stepList;
     std::array<juce::Rectangle<int>, NT> stripAreas;
     jpk::lab::ScoreResult score;
     int lastMission = -1;
@@ -153,4 +134,6 @@ class BalanceEditor : public ScalingEditor<BalanceView, BalanceProcessor>
 {
 public:
     explicit BalanceEditor (BalanceProcessor& p) : ScalingEditor (p, BalanceView::kW, BalanceView::kH, "MSN060") {}
+    void tickForSnapshot() { getView().tickForSnapshot(); }
+    void previewHelp (int i) { getView().previewHelp (i); }
 };

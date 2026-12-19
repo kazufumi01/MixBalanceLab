@@ -105,6 +105,13 @@ void BalanceProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     for (int c = numIn; c < numOut; ++c) buffer.clear (c, 0, N);
     if (N == 0 || numOut == 0) return;
 
+    {   // host transport (AUTO): the message-thread timer decides whether to switch the source
+        bool hp = false;
+        if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) hp = pos->getIsPlaying();
+        hostPlaying = hp;
+        if (hp && ! hostWasPlaying.load() && autoSrc.load()) autoSwitchPending = true;
+        hostWasPlaying = hp;
+    }
     const bool demoSel = isDemo();
     if (demoSel != lastDemo) { lastDemo = demoSel; meterReset = true; }
     const int wb = windowBlocks();
@@ -225,6 +232,8 @@ void BalanceProcessor::timerCallback()
         return r;
     };
     updateRefDb();
+    if (autoSwitchPending.exchange (false) && ! isMyMix() && autoSrc.load() && isDemo() && ! ms60::missionAt (challenge.mission).demoOnly)
+    { playing = false; setParamValue (pid::source, 0.0f); }
     if (demoRunning.load())
     {
         std::array<ChannelMeterReading, kTracks> r;
@@ -456,6 +465,7 @@ void BalanceProcessor::setStateInformation (const void* data, int size)
         if (u.isValid())
         {
             uiState.copyPropertiesAndChildrenFrom (u, nullptr);
+            autoSrc = (bool) u.getProperty ("autoSrc", true);
             auto roles = ms60::defaultRoles(); auto order = ms60::defaultOrder();
             for (int i = 0; i < kTracks; ++i)
             {
