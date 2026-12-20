@@ -384,7 +384,8 @@ void BalanceView::paintLeftLesson (juce::Graphics& g)
     const auto& m = mission();
     const bool j = ja();
     g.setColour (col::target); g.setFont (mono (13.0f, true));
-    g.drawText (juce::String (m.code) + u8 (" \xc2\xb7 ") + (const char*[]) { "BEG", "INT", "ADV" }[proc.getLevel()], codeR, juce::Justification::centredLeft, false);
+    static const char* const kLv[] = { "BEG", "INT", "ADV" };
+    g.drawText (juce::String (m.code) + u8 (" \xc2\xb7 ") + kLv[proc.getLevel()], codeR, juce::Justification::centredLeft, false);
     drawLines (g, m.title.get (j), titleR, sans (18.0f, true), col::text, 2, 1.4f);
     drawCaps (g, "MISSION", missionLabelR);
     stepList.paint (g, goalR);

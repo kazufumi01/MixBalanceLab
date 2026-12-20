@@ -5,6 +5,7 @@
      作業を終えるAIは、下の「現在地」を更新してから離れること。 -->
 
 ## 現在地（手動/AI更新欄）
+- 2026-12-20 追記：0.3.7（+0.0.1 済）。Windows(MSVC C4576)ビルド失敗の修正：PluginEditor.cpp のミッションコード表示行の複合リテラルを static 配列 kLv に置換（挙動不変）。ビルド・auval 合格・導入済み、test/run.sh fails=0、Mac pkg/zip（Universal）作成済み。Windows Actions と DAW 実機は未確認。
 - 2026-12-20 追記：0.3.6（+0.0.1 済）。JpkFlat.h の boldTerms のヒープ破壊（範囲外書き込み）を修正（jpk-lab-core 0.1.22 と同じ最小パッチ。JpkFlat.h の他の差分は未同期）。ビルド・auval（Ms60）合格・導入済み、test/run.sh fails=0。DAW 実機は未確認。
 - 2026-12-19 追記：0.3.5（+0.0.1 済）。jpk-lab-core 0.1.21 の MeterDSP.h を同期（VU −3 dB 補正。画面には VU を出していない）。ビルド・auval 合格・導入済み・test fails=0。
 - 2026-12-18 追記（0.3.3）：Flat Instrument デザインへ全面刷新（DSP・パラメータID は変更なし。+0.0.1 済）。3カラム化（左ミッション/SOURCE、中央 8 ストリップ＋A/B・スナップショット・ジャンル、右 READOUT 表＋JUDGE）。SOURCE（DEMO/TRACK＋AUTO）追加。
