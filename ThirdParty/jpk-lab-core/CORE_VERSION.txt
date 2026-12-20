@@ -1,3 +1,4 @@
 jpk-lab-core 0.1.5 (b6aa4dd)
 このフォルダは jpk-lab-core からの同期です。ここで直接編集しないでください。
 追加：DemoLevel.h のみ 0.1.13 から個別コピー（他は上の版のまま）
+JpkFlat.h は jpk-lab-core 0.1.22 の boldTerms 修正だけを個別に適用済み（ファイル全体の同期ではない）。

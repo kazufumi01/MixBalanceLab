@@ -1,6 +1,6 @@
 // Copyright (c) Johan Plus Kei, Kazufumi Nishida
 #pragma once
-// Mix Study Note 060 Balance — UI in the JPK "Flat Instrument" design (jpk-lab-core JpkFlat.h / JpkTokens.h, spec ~/Developer/_design/jpk-component-spec-v1.md).
+// Mix Study Note 060 Balance — UI in the JPK "Flat Instrument" design (jpk-lab-core JpkFlat.h / JpkTokens.h, spec jpk-component-spec-v1).
 //   top bar | left: mission / source / listen | centre: eight channel strips + A/B, snapshots, genres | right: READOUT (per-track table), JUDGE.
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
