@@ -114,6 +114,8 @@ public:
     bool isMyMix() const { return modeA.load() == (int) jpk::lab::Mode::MyMix; }
     void setMode (jpk::lab::Mode m);
     std::vector<jpk::lab::GuideItem> guideItems() const;
+    juce::String trackLabel (int t) const { return ms60::roleName (hub->getRoles()[(size_t) juce::jlimit (0, ms60::kTracks - 1, t)], false); }   // role of a track
+    bool isTrackUsedByOther (int t) const { return hub->isUsedByOther (t, this); }
     int ownSlot() const { return juce::jlimit (0, ms60::kTracks - 1, (int) apvts.getRawParameterValue (pid::slot)->load()); }
     bool isDemoRunning() const { return demoRunning.load(); }
     float getChannelFaderDb (int ch) const;
@@ -206,6 +208,7 @@ private:
     std::atomic<bool> autoSrc { true }, hostPlaying { false }, hostWasPlaying { false }, autoSwitchPending { false };
     std::atomic<int> modeA { (int) jpk::lab::Mode::MyMix };
     bool lastDemo = true, lastRun = false;
+    int lastSlot = -1;   // message thread only: previous "This track"
     float fade = 0.0f;
 
     std::array<juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>, N8> smoothFader, smoothHidden, smoothRef;

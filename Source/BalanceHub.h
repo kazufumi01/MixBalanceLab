@@ -72,6 +72,27 @@ public:
             if (owners[(size_t) i] == owner) owners[(size_t) i] = nullptr;
     }
 
+    // An instance moved to another track: wipe the readings it left on the old track so its meters stop showing stale values
+    void clearSlot (int slot, void* owner)
+    {
+        if (slot < 0 || slot >= kTracks) return;
+        const juce::SpinLock::ScopedLockType l (lock);
+        if (owners[(size_t) slot] != owner) return;   // someone else already took this track
+        owners[(size_t) slot] = nullptr;
+        lastBeatMs[(size_t) slot] = 0;
+        pre[(size_t) slot] = ChannelMeterReading();
+        post[(size_t) slot] = ChannelMeterReading();
+        hasPendingFader[(size_t) slot] = false;
+    }
+
+    // True when a different instance has registered on this track (shown as "in use" in the This track menu)
+    bool isUsedByOther (int slot, const void* me) const
+    {
+        if (slot < 0 || slot >= kTracks) return false;
+        const juce::SpinLock::ScopedLockType l (lock);
+        return owners[(size_t) slot] != nullptr && owners[(size_t) slot] != me;
+    }
+
     // Called from each DAW instance's 30 Hz timer to publish its own track's meters and fader
     void publishSlot (int slot, void* owner, float fader, const ChannelMeterReading& preM, const ChannelMeterReading& postM)
     {

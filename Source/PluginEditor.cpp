@@ -99,7 +99,10 @@ BalanceView::BalanceView (BalanceProcessor& p) : proc (p)
         }
         else
         {
-            for (int t = 0; t < NT; ++t) m.addItem (t + 1, "Track " + juce::String (t + 1), true, t == proc.ownSlot());
+            for (int t = 0; t < NT; ++t)
+                m.addItem (t + 1, "Track " + juce::String (t + 1) + u8 (" \xe2\x80\x94 ") + proc.trackLabel (t)
+                                  + (proc.isTrackUsedByOther (t) ? tr ("（使用中）", " (in use)") : juce::String()),
+                           true, t == proc.ownSlot());
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&songBtn), [this] (int r) { if (r > 0) slotBox.setSelectedId (r); });
         }
     };
@@ -291,7 +294,7 @@ void BalanceView::timerCallback()
     stopBtn.setIcon (pl ? FB::Icon::Stop : FB::Icon::Play); stopBtn.setSmallCaption (pl ? "STOP" : "PLAY"); stopBtn.setEnabled (demo);
     {
         auto nm = juce::String (StemSynth::variationName (proc.getVariation(), false)).fromFirstOccurrenceOf (". ", false, false).replace (" (", u8 (" \xc2\xb7 ")).replace (")", "");
-        songBtn.setButtonText (demo ? (pl ? u8 ("\xe2\x96\xb6 ") : juce::String()) + nm : "TRACK " + juce::String (proc.ownSlot() + 1));
+        songBtn.setButtonText (demo ? (pl ? u8 ("\xe2\x96\xb6 ") : juce::String()) + nm : "TRACK " + juce::String (proc.ownSlot() + 1) + u8 (" \xc2\xb7 ") + proc.trackLabel (proc.ownSlot()));
         songBtn.setEnabled (! m.demoOnly || demo);
     }
     refBtn.setEnabled (demo); yourBtn.setEnabled (demo);

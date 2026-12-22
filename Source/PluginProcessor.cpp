@@ -32,6 +32,7 @@ BalanceProcessor::BalanceProcessor()
 {
     for (int i = 0; i < kTracks; ++i) { hiddenDb[(size_t) i] = 0.0f; refDb[(size_t) i] = 0.0f; }
     setParamValue (pid::slot, (float) hub->claimInitialSlot (this));
+    lastSlot = ownSlot();   // so a restored session that moves to another track frees this first claim
     const bool ja = juce::SystemStats::getUserLanguage().startsWithIgnoreCase ("ja")
                  || juce::SystemStats::getDisplayLanguage().startsWithIgnoreCase ("ja");
     uiState.setProperty ("ja", ja, nullptr);
@@ -232,6 +233,16 @@ void BalanceProcessor::timerCallback()
         return r;
     };
     updateRefDb();
+    {   // "This track" was changed: clear what this instance left on the previous track (hub and local)
+        const int cur = ownSlot();
+        if (lastSlot >= 0 && lastSlot != cur)
+        {
+            hub->clearSlot (lastSlot, this);
+            const juce::SpinLock::ScopedLockType l (probeLock);
+            latest[(size_t) lastSlot] = ChannelMeterReading();
+        }
+        lastSlot = cur;
+    }
     if (autoSwitchPending.exchange (false) && ! isMyMix() && autoSrc.load() && isDemo() && ! ms60::missionAt (challenge.mission).demoOnly)
     { playing = false; setParamValue (pid::source, 0.0f); }
     if (demoRunning.load())
