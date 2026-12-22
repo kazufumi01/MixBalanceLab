@@ -11,7 +11,7 @@
 ## トラックと役割
 - 8 トラック（id 0〜7）：Kick, Bass, Snare, Hi-Hat, Vocal, Inst 1, Inst 2, Inst 3。各ストリップのメニューで役割を割り当て直せる（Kick／Snare／Hi-Hat／Drum Loop／Bass／Vocal／Inst 1〜3／Off）。
 - 表示順（既定）：Kick, Snare, Hi-Hat, Bass, Inst 1, Inst 2, Inst 3, Vocal（実際の MIX で多い並び）。◀▶ で並べ替え、「役割・並びを初期化」で戻す。
-- This track（slot）の選択は Track 番号のまま。ボタンは「TRACK 3 · Snare」、メニューは「Track 3 — Snare」で、他のインスタンスが使うトラックには「使用中」を付ける（0.3.9）。
+- This track（slot）の選択は Track 番号のまま。ボタンは「TRACK 3 · Snare」、メニューは「Track 3 — Snare」で、他のインスタンスが使うトラックには「使用中」を付ける（0.3.9）。どのトラックも Drum Loop 役でないときは、メニュー末尾に「Drum Loop」を出す。選ぶと DRUMS AS ONE LOOP と同じ切替をして、このインスタンスは Track 1 になる。Track 1 を他が使っているときは選べない（0.3.10）。
 - Drum Loop：Kick／Snare／Hi-Hat が混ざった 1 本。割り当てると基準が Kick の代わりに Drum Loop になる。「ドラムを 1 本のループに」ボタンで一括設定。
 - 音量グループ（色の濃さ＝グループ、色相＝楽器種別）：A 土台と主役＝Kick／Bass／Snare／Vocal／Drum Loop（濃さ 100 %）、B 伴奏の中心＝Hi-Hat／Inst 1（約 70 %）、C 彩り＝Inst 2（パッド）／Inst 3（オブリ・FX）（約 45 %）。B・C の許容は A の 1.5 倍。
 

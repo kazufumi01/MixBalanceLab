@@ -103,7 +103,20 @@ BalanceView::BalanceView (BalanceProcessor& p) : proc (p)
                 m.addItem (t + 1, "Track " + juce::String (t + 1) + u8 (" \xe2\x80\x94 ") + proc.trackLabel (t)
                                   + (proc.isTrackUsedByOther (t) ? tr ("（使用中）", " (in use)") : juce::String()),
                            true, t == proc.ownSlot());
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&songBtn), [this] (int r) { if (r > 0) slotBox.setSelectedId (r); });
+            bool hasLoop = false;
+            for (int t = 0; t < NT; ++t) hasLoop = hasLoop || proc.trackLabel (t) == ms60::roleName (ms60::RLoop, false);
+            if (! hasLoop)   // Drum Loop is not on any track yet: same as DRUMS AS ONE LOOP, and this instance takes Track 1
+            {
+                const bool taken = proc.isTrackUsedByOther (0);
+                m.addSeparator();
+                m.addItem (NT + 1, "Drum Loop" + (taken ? tr ("（Track 1 が使用中）", " (Track 1 in use)")
+                                                        : tr ("（Track 1・Snare と Hi-Hat は Off）", " (Track 1, Snare and Hi-Hat go Off)")), ! taken);
+            }
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&songBtn), [this] (int r)
+            {
+                if (r == NT + 1) { proc.setDrumLoop (true); slotBox.setSelectedId (1); }
+                else if (r > 0) slotBox.setSelectedId (r);
+            });
         }
     };
     for (int i = 0; i < 3; ++i)

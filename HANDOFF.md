@@ -5,6 +5,7 @@
      作業を終えるAIは、下の「現在地」を更新してから離れること。 -->
 
 ## 現在地（手動/AI更新欄）
+- 2026-12-23 追記：0.3.10（+0.0.1 済）。This track のメニューに Drum Loop を追加。build.sh 成功・auval 合格・導入済み、test/run.sh fails=0。ユーザーが DAW で確認済み（2026-12-23）。v0.3.10 としてリリース（Windows は実機未検証）。
 - 2026-12-23 追記：0.3.9（+0.0.1 済）。This track に役割名と「使用中」を併記（承認済み）。0.3.8 の修正と合わせて mymix にコミット・push（リリースなし）。DAW 実機・Windows は未確認。
 - 2026-12-23 追記：0.3.8（+0.0.1 済）。This track を選び直した時、前のトラックのメーター値が残る不具合を修正（BalanceHub::clearSlot、PluginProcessor の lastSlot）。build.sh（Universal）成功・auval 合格・導入済み、test/run.sh fails=0。DAW 実機・Windows は未確認。未コミット。役割で This track を選ぶ案は相談中（未実装）。
 - 2026-12-20 追記：0.3.7（+0.0.1 済）。Windows(MSVC C4576)ビルド失敗の修正：PluginEditor.cpp のミッションコード表示行の複合リテラルを static 配列 kLv に置換（挙動不変）。ビルド・auval 合格・導入済み、test/run.sh fails=0、Mac pkg/zip（Universal）作成済み。Windows Actions と DAW 実機は未確認。
